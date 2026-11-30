@@ -270,6 +270,7 @@ def create_app(api: MiniAppAPI, bot_token: str) -> web.Application:
     app.router.add_post("/api/teacher/class/new", post(api.teacher_class_new, "grade", "name"))
     app.router.add_post("/api/teacher/class/link", post(api.teacher_class_link, "code"))
     app.router.add_post("/api/teacher/class/remove", post(api.teacher_class_remove, "code"))
+    app.router.add_post("/api/teacher/class/kick", post(api.teacher_class_kick, "code", "teacher"))
     app.router.add_get("/api/teacher/class", teacher_class)
     app.router.add_get("/api/teacher/student", teacher_student)
     app.router.add_post("/api/teacher/assign", post(api.teacher_assign, "code", "subject_id", "topic", "due"))

@@ -176,6 +176,8 @@ class TeacherExtrasMixin:
                 f"Выполнили: {len(res)} из {len(data['students'])}{avg}."
                 + (f"\nНе сделали: {', '.join(missing)}." if missing else "\nСделали все 🎉"))
         teacher = task.get("teacher", data.get("owner"))
+        if str(teacher) not in data["teachers"]:   # учитель вышел из класса или его убрали
+            return
         try:
             await self.api.send_message(user_id=teacher, text=text,
                                         keyboard=_kb([[_btn("📊 Результаты", f"t_resd_{data['code']}_{task['id']}")]]))

@@ -92,9 +92,18 @@ class TeacherAPIMixin:
             await self._teacher_or_403(h, uid)
             clean = "".join(ch for ch in str(code or "").upper() if ch.isalnum())
             await h.link_class(self._quiet(h, uid), clean)
-            if clean not in load_json(await h.redis.get_state(f"tclasses_{uid}"), []):
+            data = await h._own_tclass(uid, clean[:6])
+            if not data or data.get("tkey") != clean[6:]:
                 raise ApiError(400, self._last_note(h, "Класса с таким кодом нет"), "code")
-            return {"code": clean}
+            return {"code": data["code"]}
+
+    async def teacher_class_kick(self, uid: int, code: Any, teacher: Any) -> Dict[str, Any]:
+        from app.webapp.api import ApiError
+        async with self._handler() as h:
+            data = await self._class_or_404(h, uid, code)
+            if not str(teacher).isdecimal() or not await h.remove_teacher(data, uid, int(teacher)):
+                raise ApiError(403, "Этого учителя убрать нельзя", "forbidden")
+        return await self.teacher_class(uid, code)
 
     async def teacher_class_remove(self, uid: int, code: Any) -> Dict[str, Any]:
         """Владелец — удаляет класс, учитель-предметник — отключается от него."""
@@ -112,6 +121,7 @@ class TeacherAPIMixin:
     async def teacher_class(self, uid: int, code: Any) -> Dict[str, Any]:
         async with self._handler() as h:
             data = await self._class_or_404(h, uid, code)
+            tcode = await h._teacher_code(data)
             profile = await h._tprofile(uid)
             mine_subjects = self._mine_subjects(h, data, uid, profile)
             view_subjects = await h._view_subjects(data, uid)   # классный руководитель — все предметы класса
@@ -133,7 +143,8 @@ class TeacherAPIMixin:
             teachers = []
             for t, subj in data["teachers"].items():
                 kind = (await h._tprofile(int(t))).get("kind")
-                teachers.append({"name": await h._teacher_name(int(t)), "homeroom": int(t) == head,
+                teachers.append({"id": int(t) if h._can_remove_teacher(data, uid, int(t)) else None,   # есть id — можно убрать
+                                 "name": await h._teacher_name(int(t)), "homeroom": int(t) == head,
                                  "what": "начальные классы" if kind == "primary" else ", ".join(DEFAULT_TITLES[x] for x in subj)})
             today = await h._local_date(uid)
             assignments = []
@@ -146,7 +157,7 @@ class TeacherAPIMixin:
                     "avg_mark": round(sum(r["mark"] for r in res) / len(res), 1) if res else None,
                 })
             return {
-                "code": data["code"], "name": data["name"], "grade": data["grade"], "owner": data.get("owner") == uid,
+                "code": data["code"], "tcode": tcode, "name": data["name"], "grade": data["grade"], "owner": data.get("owner") == uid,
                 "homeroom": head == uid,
                 "parents": sorted(parents, key=lambda p: p["name"]) if head == uid else None,
                 "teachers": teachers,

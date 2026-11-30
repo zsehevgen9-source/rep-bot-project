@@ -2204,7 +2204,10 @@ async def test_teacher():
     await say(T2, "/teacher"); await press(T2, "t_kind_subject"); await press(T2, "t_subj_rus"); await press(T2, "t_subj_lit")
     await press(T2, "t_subj_done"); await say(T2, "Ольга Петровна")
     out = await press(T2, "t_add"); out = await press(T2, "t_link"); out = await say(T2, "XXXXXX"); assert "Класса с таким кодом нет" in last(out)
-    await press(T2, "t_link"); out = await say(T2, code.lower())
+    await press(T2, "t_link"); out = await say(T2, code.lower()); assert "Это код для учеников" in last(out)
+    await press(T2, "t_link"); out = await say(T2, code + "000000"); assert "Класса с таким кодом нет" in last(out)
+    n = len(api.sent); await press(T2, "t_link"); out = await say(T2, tcode(code).lower())
+    assert any(m["to"] == T and "подключился учитель: Ольга Петровна" in m["text"] for m in api.sent[n:])
     t = last(out); assert "✅ Вы подключились к классу" in t and "Учеников: 2" in t and "Ольга Петровна (Русский язык, Литература)" in t, t
     assert ("🚪 Выйти", f"t_unlink_{code}") in btns(out)                                  # удалить класс может только создатель
     out = await press(T2, f"t_asg_{code}"); assert [p for _, p in btns(out) if p.startswith("t_asgs_")] == [f"t_asgs_{code}_rus", f"t_asgs_{code}_lit"]
@@ -2230,7 +2233,7 @@ async def test_teacher():
     await say(T4, "Елена Викторовна")
     out = await press(T4, "t_new"); grades_btn = [p for _, p in btns(out) if p.startswith("t_new_")]
     assert grades_btn == [f"t_new_{g}" for g in range(2, 12)], grades_btn
-    await press(T4, "t_link"); out = await say(T4, c2); assert "✅ Вы подключились к классу «2А»" in last(out)
+    await press(T4, "t_link"); out = await say(T4, tcode(c2)); assert "✅ Вы подключились к классу «2А»" in last(out)
     assert "Анна Сергеевна (классный руководитель, начальные классы); Елена Викторовна (Английский язык)" in last(out), last(out)
     out = await press(T4, f"t_asg_{c2}"); assert "Английский язык" in last(out) and "Напишите тему задания" in last(out)
     # учитель математики 5–11 не видит 1–4 классы
@@ -2430,6 +2433,10 @@ async def test_family_and_class_extras():
     print("   Учитель: тема урока одной кнопкой, срок и автонапоминание, карта тем, Excel, звёзды и грамоты, объявление: OK")
 
 
+def tcode(code):
+    return code + "-" + json.loads(redis.d[f"tclass_{code}"])["tkey"]
+
+
 async def test_roles_and_homeroom():
     """Учитель — он же родитель и классный руководитель: роли складываются, режим переключается без потерь."""
     from contextlib import asynccontextmanager
@@ -2469,16 +2476,16 @@ async def test_roles_and_homeroom():
     out = await press(HR, f"t_par_{code}"); assert "• Дима: родитель не подключён" in last(out) and "у 0 из 1" in last(out)
     # предметник подключается по коду — он не классный руководитель: только свой предмет, родителей не видит
     await say(PE, "/teacher"); await press(PE, "t_kind_subject"); await press(PE, "t_subj_phys"); await press(PE, "t_subj_done")
-    await say(PE, "Олег Сергеевич"); await press(PE, "t_link"); out = await say(PE, code)
+    await say(PE, "Олег Сергеевич"); await press(PE, "t_link"); out = await say(PE, tcode(code))
     assert "✅ Вы подключились к классу «7А»." in last(out) and "Вы — его классный руководитель" not in last(out)
     out = await press(PE, f"t_rep_{code}_{KID}"); assert last(out).startswith("📊 Дима — Физика")
     out = await press(PE, f"t_par_{code}"); assert "Кабинет учителя" in last(out)
     # второй классный руководитель к тому же классу: без своих предметов — не пустит, класс уже с руководителем
     await say(T6, "/teacher"); await press(T6, "t_kind_subject"); await press(T6, "t_subj_homeroom"); await press(T6, "t_subj_done")
-    await say(T6, "Ирина Павловна"); await press(T6, "t_link"); out = await say(T6, code)
+    await say(T6, "Ирина Павловна"); await press(T6, "t_link"); out = await say(T6, tcode(code))
     assert "ваших предметов в нём нет" in last(out) and json.loads(redis.d[f"tclass_{code}"])["homeroom"] == HR
     # к классу без руководителя — станет им
-    await press(T6, "t_link"); out = await say(T6, code8); assert "Вы — его классный руководитель" in last(out)
+    await press(T6, "t_link"); out = await say(T6, tcode(code8)); assert "Вы — его классный руководитель" in last(out)
     assert json.loads(redis.d[f"tclass_{code8}"])["homeroom"] == T6
     # тот же учитель — родитель своего ребёнка: режим родителя, код, ребёнок подключает
     out = await press(HR, "mode_parent"); assert "Ваш код:" in last(out) and ("↩️ Я не родитель", "parent_cancel") in btns(out)
@@ -2548,6 +2555,8 @@ async def test_app_only():
             assert len(out) == 1 and "Маячок теперь работает в приложении" in out[0]["text"]
             assert out[0]["keyboard"]["buttons"] == [[{"type": "link", "text": "📱 Открыть Маячок", "url": URL}]]
         out = await press(KID, "subjects_6"); assert "Маячок теперь работает в приложении" in last(out)   # старые кнопки
+        for text in ("/stats реши 2+2", "/whoami реши 2+2", "/demo"):                                     # обхода через команды нет
+            out = await say(KID, text); assert "Маячок теперь работает в приложении" in last(out), text
         out = await say(T, "/whoami"); assert "Маячок теперь работает" not in last(out)                    # служебная команда
         out = await say(ADMIN, "/start"); assert "Маячок теперь работает" not in last(out)                 # администратор — чат как раньше
         out = await say(ADMIN, "/voices"); assert "Маячок теперь работает" not in last(out)
@@ -2997,8 +3006,30 @@ async def test_miniapp_account():
     # другой учитель подключается к тому же классу по коду
     T2 = 9864
     await A.teacher_request(T2); await A.teacher_profile(T2, "subject", ["phys"], "Иван Ильич")
-    assert (await A.teacher_class_link(T2, c))["code"] == c
-    await fails(A.teacher_class_link(T2, "NOPE00"))
+    await fails(A.teacher_class_link(T2, c))                                                # код учеников не подходит
+    tc = (await A.teacher_class(T, c))["tcode"]
+    assert (await A.teacher_class_link(T2, tc))["code"] == c
+    await fails(A.teacher_class_link(T2, "NOPE00")); await fails(A.teacher_class_link(T2, c))
+    # убрать учителя: создателя и себя нельзя, предметник и посторонний не могут; код меняется
+    T5 = 9865
+    await A.teacher_request(T5); await A.teacher_profile(T5, "subject", ["phys"], "Пётр Львович"); await A.teacher_class_link(T5, tc)
+    await fails(A.teacher_class_kick(T2, c, T5), 403); await fails(A.teacher_class_kick(T2, c, T), 403)
+    for bad in (T, str(T), None, "x", 777):
+        await fails(A.teacher_class_kick(T, c, bad), 403)
+    await fails(A.teacher_class_kick(9999, c, T5), 404)
+    ids = lambda cls: [t["id"] for t in cls["teachers"] if t["id"]]
+    assert ids(await A.teacher_class(T2, c)) == [] and set(ids(await A.teacher_class(T, c))) == {T2, T5}
+    cls = await A.teacher_class_kick(T, c, T5); assert ids(cls) == [T2] and cls["tcode"] != tc
+    await fails(A.teacher_class(T5, c), 404); await fails(A.teacher_class_link(T5, tc))
+    assert (await A.teacher_home(T5))["classes"] == [] and c not in json.loads(redis.d[f"tclasses_{T5}"])
+    # учитель + родитель: «Сменить роль» закрывает кабинет, но детей не отключает
+    R = 9868
+    await A.teacher_request(R); await A.set_mode(R, "parent")
+    redis.d[f"children_{R}"] = json.dumps([U]); db.rows[U].parents = json.dumps([{"user_id": R, "name": "Р"}])
+    out = await press(R, "role_switch"); assert "Дети останутся подключены" in last(out)
+    assert (await A.role_switch(R))["ok"]; st = await A.state(R)
+    assert st["role"] == "parent" and st["roles"] == ["parent"] and [k["id"] for k in st["children"]] == [U]
+    db.rows[U].parents = "[]"; redis.d.pop(f"children_{R}")
     home2 = await A.teacher_class_remove(T2, c)
     assert home2["classes"] == [] and (await A.teacher_class(T, c))["code"] == c          # класс остался у владельца
     # 5) Ученик выходит из класса и удаляет данные

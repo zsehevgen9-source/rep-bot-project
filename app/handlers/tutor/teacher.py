@@ -10,17 +10,19 @@
     tclasses_<учитель>       — коды классов учителя
     tprofile_<учитель>       — {kind: primary|subject, subjects: [...], homeroom, name}: начальных классов или предметник;
                                homeroom — классный руководитель (у учителя начальных классов — всегда)
-    tclass_<код>             — класс: {code, owner, homeroom, teachers: {учитель: [предметы]}, grade, name, students,
-                               assignments}. homeroom — классный руководитель класса (один на класс): видит отчёт
+    tclass_<код>             — класс: {code, tkey, owner, homeroom, teachers: {учитель: [предметы]}, grade, name,
+                               students, assignments}. homeroom — классный руководитель класса (один на класс): видит отчёт
                                ученика по всем предметам и родителей класса; предметник — только свои предметы.
                                В старых классах поля нет — классный руководитель тот, кто создал класс.
                                Один класс (например, 5А) — общий для всех его учителей: ученики вступают один раз,
-                               учителя-предметники подключаются к уже созданному классу по тому же коду.
+                               учителя-предметники подключаются к уже созданному классу по коду для учителей:
+                               <код>-<tkey>. Ученики знают только <код>, поэтому учителями класса стать не могут.
     my_tclass_<ученик>       — код класса ученика
     asg_now_<ученик>         — задание учителя, которое ученик сейчас решает
     asg_photo_<ученик>       — задание, к которому ждём фото решения (черновик или тетрадь)
 """
 import random
+import secrets
 import string
 from datetime import timedelta
 
@@ -242,6 +244,26 @@ class TeacherMixin:
         data = await self._tclass(code)
         return data if data and str(uid) in data["teachers"] else None
 
+    async def _teacher_code(self, data: Dict[str, Any]) -> str:
+        """Код для учителей. В классах до этой версии секретной части нет — появится при первом показе."""
+        if not data.get("tkey"):
+            data["tkey"] = "".join(secrets.choice(CODE_CHARS) for _ in range(6))
+            await self._save_tclass(data)
+        return f"{data['code']}-{data['tkey']}"
+
+    def _can_remove_teacher(self, data: Dict[str, Any], uid: int, teacher: int) -> bool:
+        """Учителя убирает создатель класса или классный руководитель; самого создателя убрать нельзя."""
+        owner = data.get("owner")
+        return uid in (owner, self._homeroom(data)) and teacher not in (uid, owner) and str(teacher) in data["teachers"]
+
+    async def _drop_teacher(self, data: Dict[str, Any], uid: int) -> None:
+        data["teachers"].pop(str(uid), None)
+        if self._homeroom(data) == uid:
+            data["homeroom"] = None
+        await self._save_tclass(data)
+        classes = [c for c in load_json(await self.redis.get_state(f"tclasses_{uid}"), []) if c != data["code"]]
+        await self.redis.set_state(f"tclasses_{uid}", json.dumps(classes))
+
     @staticmethod
     def _mine(data: Dict[str, Any], uid: int) -> List[Dict[str, Any]]:
         """Задания этого учителя в классе (у каждого учителя-предметника — свои)."""
@@ -324,7 +346,7 @@ class TeacherMixin:
         await self._quiet(
             message,
             "➕ Добавить класс\n\n"
-            "Если класс уже есть в боте (его создал классный руководитель или другой учитель) — введите его код: "
+            "Если класс уже есть в боте (его создал классный руководитель или другой учитель), введите его код для учителей: "
             "ученикам не придётся вступать заново, а вы будете видеть их и давать задания по своему предмету.\n\n"
             "Если класса ещё нет — создайте новый и дайте ученикам код.",
             keyboard=_kb([[_btn("🔑 Подключиться по коду", "t_link")], [_btn("🆕 Создать новый класс", "t_new")],
@@ -332,18 +354,22 @@ class TeacherMixin:
 
     async def ask_link_class(self, message: NormalizedMessage) -> None:
         await self.redis.set_state(f"awaiting_tlink_{message.user_id}", "true", ex=3600)
-        await self._quiet(message, "🔑 Напишите код класса (6 букв и цифр) — его можно узнать у учителя, который создал класс, "
-                                   "или у учеников («⚙️ Настройки → 🏫 Учитель»).", keyboard=_kb([[_back("t_add")]]))
+        await self._quiet(message, "🔑 Напишите код для учителей (12 букв и цифр) — его даёт учитель этого класса.",
+                          keyboard=_kb([[_back("t_add")]]))
 
     async def link_class(self, message: NormalizedMessage, code: str) -> None:
         uid = message.user_id
         await self.redis.delete_state(f"awaiting_tlink_{uid}")
         code = "".join(ch for ch in code.upper() if ch.isalnum())
-        data = await self._tclass(code) if len(code) == 6 else None
+        data = await self._tclass(code[:6])
         if not await self._is_teacher(uid):
             await self.show_teacher_menu(message)
             return
-        if not data:
+        if data and len(code) == 6:
+            await self._quiet(message, "Это код для учеников. Попросите код для учителей у учителя этого класса.",
+                              keyboard=_kb([[_btn("🔑 Ввести ещё раз", "t_link")], [_back("t_menu")]]))
+            return
+        if not data or code[6:] != data.get("tkey"):
             await self._quiet(message, "Класса с таким кодом нет 🙈 Проверьте буквы и цифры.",
                               keyboard=_kb([[_btn("🔑 Ввести ещё раз", "t_link")], [_back("t_menu")]]))
             return
@@ -356,10 +382,19 @@ class TeacherMixin:
             await self.show_teacher_menu(message, note=f"Класс «{data['name']}» — {data['grade']} класс: ваших предметов "
                                                        "в нём нет. Проверьте предметы в «👤 Мой профиль».")
             return
+        bosses = {data.get("owner"), self._homeroom(data)} - {uid, None} if str(uid) not in data["teachers"] else ()
         data["teachers"][str(uid)] = subjects
         if homeroom:
             data["homeroom"] = uid
         await self._save_tclass(data)
+        for boss in bosses:
+            try:
+                await self.api.send_message(
+                    user_id=boss, text=f"👩‍🏫 К классу «{data['name']}» подключился учитель: {await self._teacher_name(uid)}. "
+                                       "Если это ошибка, откройте класс в приложении → «👩‍🏫 Учителя» → «Убрать».")
+            except Exception as e:
+                logger.warning("Не удалось сообщить учителю %s: %s", boss, e)
+        code = data["code"]
         classes = load_json(await self.redis.get_state(f"tclasses_{uid}"), [])
         if code not in classes:
             await self.redis.set_state(f"tclasses_{uid}", json.dumps(classes + [code]))
@@ -408,7 +443,8 @@ class TeacherMixin:
         await self.redis.set_state(f"tclasses_{uid}", json.dumps(classes))
         await self.show_class(message, code, note=f"✅ Класс «{name}» создан." +
                               (" Вы — его классный руководитель." if homeroom else "") + "\n\n" + self._join_hint(code) +
-                              "\n\nДругие учителя этого класса подключаются по тому же коду: «➕ Добавить класс → 🔑 Подключиться по коду».")
+                              f"\n\nКод для учителей (ученикам не показывайте): {await self._teacher_code(data)}\n"
+                              "Другие учителя этого класса вводят его: «➕ Добавить класс → 🔑 Подключиться по коду».")
 
     @staticmethod
     def _join_hint(code: str) -> str:
@@ -466,7 +502,8 @@ class TeacherMixin:
             await self.show_teacher_menu(message)
             return
         await self._quiet(message, f"🔑 {data['name']}\n\n" + self._join_hint(code) +
-                          "\n\nУченик увидит, что учитель будет видеть его занятия, и сможет выйти из класса сам.",
+                          "\n\nУченик увидит, что учитель будет видеть его занятия, и сможет выйти из класса сам."
+                          f"\n\nКод для учителей (ученикам не показывайте): {await self._teacher_code(data)}",
                           keyboard=_kb([[_back(f"t_cls_{code}")]]))
 
     async def show_students(self, message: NormalizedMessage, code: str) -> None:
@@ -853,13 +890,16 @@ class TeacherMixin:
         uid = message.user_id
         data = await self._own_tclass(uid, code)
         if data and data.get("owner") != uid:
-            data["teachers"].pop(str(uid), None)
-            if self._homeroom(data) == uid:
-                data["homeroom"] = None
-            await self._save_tclass(data)
-            classes = [c for c in load_json(await self.redis.get_state(f"tclasses_{uid}"), []) if c != code]
-            await self.redis.set_state(f"tclasses_{uid}", json.dumps(classes))
+            await self._drop_teacher(data, uid)
         await self.show_teacher_menu(message, note="🚪 Вы отключились от класса.")
+
+    async def remove_teacher(self, data: Dict[str, Any], uid: int, teacher: int) -> bool:
+        """Убрать учителя из класса. Код для учителей меняется: по старому он не вернётся."""
+        if not self._can_remove_teacher(data, uid, teacher):
+            return False
+        data.pop("tkey", None)
+        await self._drop_teacher(data, teacher)
+        return True
 
     async def ask_delete_class(self, message: NormalizedMessage, code: str) -> None:
         data = await self._own_tclass(message.user_id, code)

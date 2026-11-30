@@ -39,18 +39,16 @@ class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, Diagnostic
 
     # ---------- 📱 режим «только приложение»: чат MAX — для уведомлений, занятия — в мини-приложении ----------
 
-    CHAT_COMMANDS = ("/whoami", "/add_teacher", "/del_teacher", "/stats", "/voices", "/demo")
-
     async def app_only_gate(self, message: NormalizedMessage) -> bool:
         """True — сообщение из чата MAX перехвачено: человеку ушла кнопка «Открыть Маячок».
-        Запросы из самого приложения (QuietApi) и служебные команды проходят как обычно, а администратор
+        Запросы из самого приложения (QuietApi) и команда /whoami проходят как обычно, а администратор
         (ADMIN_IDS) работает в чате полностью: команды, их кнопки, демо и проверка бота."""
         if not getattr(settings, "APP_ONLY", False) or getattr(self.api, "in_app", False):
             return False
         if message.user_id in settings.admin_ids:
             return False
         command = (message.text or "").strip().lower()
-        if not message.is_callback and command.startswith(self.CHAT_COMMANDS):
+        if command == "/whoami" and not (message.is_callback or message.audio_url or message.file_url):
             return False
         url = getattr(self.api, "app_url", "") or await miniapp_url_any(self.redis)
         text = ("📱 Маячок теперь работает в приложении.\n\n"

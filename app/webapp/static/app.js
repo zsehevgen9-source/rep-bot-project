@@ -275,7 +275,7 @@
     if (fromNew) { try { S.data = await api(withChild("/api/state")); } catch (e) { /* покажем код и так */ } }
     const hasKids = !!(S.data && S.data.children && S.data.children.length);
     const notParent = async () => { try { await api("/api/family/cancel", {}); } catch (e) { /* не страшно */ } setBack(null); S.tab = "home"; load(); };
-    setBack(hasKids ? () => { setBack(null); load(); } : notParent);
+    setBack(hasKids ? () => { setBack(null); load(); } : hasBoth(S.data) ? () => setMode("teacher") : null);
     const input = el("input", { class: "input", placeholder: "Код ребёнка", inputmode: "numeric", maxlength: "6" });
     const byChildCode = async () => {
       try { await api("/api/onboard/parent", { code: input.value }); } catch (e) { return toast(e.message, 3500); }
@@ -513,7 +513,7 @@
         { ico: "➕", title: "2. Класс", text: "«➕ Создать класс» — укажите класс и название.", points: [
           "Маячок выдаст код класса — продиктуйте или напишите его ученикам.",
           "Ученик вводит код в «⚙️ Настройки → 🏫 Класс учителя».",
-          "Класс уже создал коллега? «🔑 По коду» — подключитесь к нему, ученикам ничего делать не нужно." ] },
+          "Класс уже создал коллега? Возьмите у него код для учителей и нажмите «🔑 По коду» — ученикам ничего делать не нужно." ] },
         { ico: "👥", title: "3. Внутри класса", text: "Нажмите на класс — вкладки:", points: [
           "Ученики — активность за неделю, точность, оценки. Нажмите на ученика — отчёт и 🏅 грамота.",
           "Задания — выданные задания и результаты.",
@@ -1567,7 +1567,7 @@
       own.length || t.profile.homeroom_ok ? el("div", { class: "section" },
         el("div", { class: "section-head" }, el("h2", {}, "🏠 Мой класс"), el("span", { class: "note" }, "классный руководитель")),
         own.length ? el("div", { class: "list" }, own.map((c) => classItem(c, `учеников: ${c.students} · код ${c.code}`)))
-          : el("div", { class: "card empty" }, el("p", {}, "Свой класс ещё не выбран. Создайте его или подключитесь по коду, если класс уже есть в Маячке — вы станете его классным руководителем."),
+          : el("div", { class: "card empty" }, el("p", {}, "Свой класс ещё не выбран. Создайте его или подключитесь по коду для учителей, если класс уже есть в Маячке — вы станете его классным руководителем."),
             el("div", { class: "btn-row", style: "margin-top:10px" },
               el("button", { class: "btn", onclick: () => newClassSheet(t) }, "➕ Создать"),
               el("button", { class: "btn secondary", onclick: linkClassSheet }, "🔑 По коду")))) : null,
@@ -1575,23 +1575,24 @@
         el("div", { class: "section-head" }, el("h2", {}, t.profile.homeroom_ok ? "📐 Мои предметы" : "Мои классы"), el("span", { class: "note" }, other.length ? `${other.length}` : "")),
         other.length ? el("div", { class: "list" }, other.map((c) => classItem(c, (c.subjects ? `${c.subjects} · ` : "") + `${c.students} уч. · код ${c.code}`)))
           : el("div", { class: "card empty" }, t.profile.homeroom_ok && own.length
-            ? "Классы, где вы ведёте предмет, появятся здесь. Подключитесь к классу по коду."
+            ? "Классы, где вы ведёте предмет, появятся здесь. Подключитесь к классу по коду для учителей."
             : "Классов пока нет. Создайте класс — ученики вступят по коду." + (t.profile.kind === "subject" ? " Предметники обычно ведут 3–4 класса — добавьте каждый." : ""))),
       el("div", { class: "btn-row" },
         el("button", { class: "btn", onclick: () => newClassSheet(t) }, "➕ Создать класс"),
         el("button", { class: "btn secondary", onclick: linkClassSheet }, "🔑 По коду")),
-      el("p", { class: "muted", style: "margin:14px 4px 0;font-size:14px" }, "Если класс уже создал другой учитель (например, классный руководитель), подключитесь к нему по коду — ученикам не нужно вступать заново."),
+      el("p", { class: "muted", style: "margin:14px 4px 0;font-size:14px" }, "Если класс уже создал другой учитель (например, классный руководитель), подключитесь к нему по коду для учителей — ученикам не нужно вступать заново."),
       el("div", { class: "section" }, addRoleButton(S.data, "parent")),
     );
   }
 
   function teacherSetup(t) {
     const st = { kind: t.profile.kind, subjects: t.profile.subjects.slice(), name: t.profile.name, homeroom: !!t.profile.homeroom };
-    setBack(t.profile.kind && t.profile.name ? () => { setBack(null); renderTeacher(); } : null);
+    setBack(t.profile.kind && t.profile.name ? () => { setBack(null); renderTeacher(); } : hasBoth(S.data) ? () => setMode("parent") : null);
     const draw = () => {
       const nameInput = el("input", { class: "input big", placeholder: "Например: Мария Ивановна", maxlength: "40", value: st.name });
       nameInput.addEventListener("input", () => { st.name = nameInput.value; });
       page(
+        modeSwitch(S.data),
         el("div", { class: "section-head", style: "margin-top:4px" }, el("h2", { style: "font-size:24px" }, "👩‍🏫 Профиль учителя")),
         el("div", { class: "label-s" }, "Какие классы вы ведёте?"),
         el("div", { class: "btn-row" },
@@ -1652,8 +1653,9 @@
   function switchRole(kind) {
     let close;
     close = sheet(el("h2", {}, "🔄 Сменить роль?"),
-      el("p", { class: "muted", style: "margin:6px 0 14px" }, kind === "teacher"
-        ? "Снова появится выбор «Кто ты?». Классы, задания и профиль учителя сохранятся — нажмёте «Я учитель», и всё будет на месте."
+      el("p", { class: "muted", style: "margin:6px 0 14px" }, hasBoth(S.data)
+        ? "Кабинет учителя закроется, останется режим родителя. Дети останутся подключены, классы сохранятся. Вернуться можно кнопкой «Я ещё и учитель»."
+        : kind === "teacher" ? "Снова появится выбор «Кто ты?». Классы, задания и профиль учителя сохранятся — нажмёте «Я учитель», и всё будет на месте."
         : "Снова появится выбор «Кто ты?». Вы отключитесь от детей — они получат сообщение. Подключиться снова можно по коду."),
       el("div", { class: "btn-row" }, el("button", { class: "btn secondary", onclick: () => close() }, "Отмена"),
         el("button", { class: "btn", onclick: async () => {
@@ -1685,9 +1687,9 @@
 
   function linkClassSheet() {
     let close;
-    const code = el("input", { class: "input big", placeholder: "Код класса", maxlength: "8" });
+    const code = el("input", { class: "input big", placeholder: "Код для учителей", maxlength: "20" });
     close = sheet(el("h2", {}, "🔑 Подключиться к классу"),
-      el("p", { class: "muted", style: "margin:6px 0 10px" }, "Код даёт учитель, который создал класс, или ученики этого класса."), code,
+      el("p", { class: "muted", style: "margin:6px 0 10px" }, "Код для учителей даёт учитель этого класса: в классе кнопка «👩‍🏫 Учителя». Код учеников не подойдёт."), code,
       el("div", { class: "section" }, el("button", { class: "btn", onclick: async () => {
         try { const r = await api("/api/teacher/class/link", { code: code.value }); close(); openClass(r.code); } catch (e) { toast(e.message, 3500); }
       } }, "Подключиться")));
@@ -1767,7 +1769,9 @@
         (c.today || []).map((t) => el("div", { class: "card today-topic" },
           el("div", { class: "body" }, el("div", { class: "meta" }, `⚡ Сегодня по программе · ${t.subject}`), el("div", { class: "title" }, t.topic)),
           el("button", { class: "btn small", onclick: () => quick(c, t) }, "Задать"))),
-        c.homeroom ? el("div", { class: "btn-row" }, el("button", { class: "btn secondary small", onclick: () => parentsSheet(c) }, "👨‍👩‍👧 Родители класса")) : null,
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn secondary small", onclick: () => teachersSheet(c) }, "👩‍🏫 Учителя"),
+          c.homeroom ? el("button", { class: "btn secondary small", onclick: () => parentsSheet(c) }, "👨‍👩‍👧 Родители класса") : null),
         el("div", { class: "btn-row" },
           el("button", { class: "btn secondary small", onclick: () => announceSheet(c) }, "📢 Объявление"),
           el("button", { class: "btn secondary small", onclick: async () => {
@@ -1786,6 +1790,26 @@
         el("div", { class: "list" }, list.map((p) => el("div", { class: "item flat" },
           el("div", { class: "ico", style: tint(p.parents ? "#22c55e" : "#9ca3af") }, p.parents || "—"),
           el("div", { class: "body" }, el("div", { class: "title" }, p.name), el("div", { class: "meta" }, p.parents ? `подключено родителей: ${p.parents}` : "родитель не подключён"))))));
+    }
+    function teachersSheet(cls) {
+      let close;
+      close = sheet(el("h2", {}, "👩‍🏫 Учителя " + cls.name),
+        el("p", { class: "muted", style: "margin:6px 0 10px" }, "Код для учителей. Дайте его коллеге, который ведёт этот класс. Ученикам не показывайте."),
+        el("div", { class: "code" }, cls.tcode),
+        el("div", { class: "list" }, cls.teachers.map((t) => el("div", { class: "item flat" },
+          el("div", { class: "body" }, el("div", { class: "title" }, t.name), el("div", { class: "meta" }, (t.homeroom ? "классный руководитель · " : "") + t.what)),
+          t.id ? el("button", { class: "btn secondary small", onclick: () => { close(); kickSheet(cls, t); } }, "Убрать") : null))));
+    }
+    function kickSheet(cls, t) {
+      let close;
+      close = sheet(el("h2", {}, `Убрать: ${t.name}?`),
+        el("p", { class: "muted", style: "margin:6px 0 14px" }, "Учитель больше не увидит класс и учеников. Код для учителей сменится, по старому он не вернётся."),
+        el("div", { class: "btn-row" }, el("button", { class: "btn secondary", onclick: () => close() }, "Отмена"),
+          el("button", { class: "btn", onclick: async () => {
+            close();
+            try { await api("/api/teacher/class/kick", { code: cls.code, teacher: t.id }); } catch (e) { return toast(e.message, 3500); }
+            toast("Учитель убран из класса ✅"); openClass(cls.code);
+          } }, "Убрать")));
     }
     async function studentSheet(cls, s) {
       let report = "Загружаю…";
@@ -2179,7 +2203,7 @@
       if (path === "/api/delete_me") { this.role = "new"; return { ok: true }; }
       if (path === "/api/teacher") return { profile: { kind: "subject", subjects: ["math"], homeroom: true, homeroom_ok: true, name: "Анна Петровна" }, subject_options: [{ id: "math", title: "Математика" }, { id: "phys", title: "Физика" }],
         grades: [5, 6, 7, 8, 9, 10, 11], classes: [{ code: "K7M2QX", name: "5А", grade: 5, students: 24, owner: true, homeroom: true, subjects: "Математика", assignments: 3 }, { code: "P9W4TR", name: "6Б", grade: 6, students: 22, owner: false, homeroom: false, subjects: "Математика", assignments: 1 }] };
-      if (path.startsWith("/api/teacher/class?")) return { code: "K7M2QX", name: "5А", grade: 5, owner: true, homeroom: true, teachers: [{ name: "Анна Петровна", what: "Математика", homeroom: true }, { name: "Олег Сергеевич", what: "Физкультура", homeroom: false }],
+      if (path.startsWith("/api/teacher/class?")) return { code: "K7M2QX", tcode: "K7M2QX-R4T8WZ", name: "5А", grade: 5, owner: true, homeroom: true, teachers: [{ name: "Анна Петровна", what: "Математика", homeroom: true }, { id: 12, name: "Олег Сергеевич", what: "Физкультура", homeroom: false }],
         parents: [{ id: 2, name: "Даня", parents: 1 }, { id: 3, name: "Ира", parents: 2 }, { id: 1, name: "Маша", parents: 1 }, { id: 4, name: "Тимур", parents: 0 }],
         week: { active: 18, solved: 214 },
         students: [["Маша", 6, 31, 4.6, 1], ["Даня", 4, 18, 4.0, 2], ["Ира", 7, 40, 4.8, 0], ["Тимур", 1, 3, null, 3]].map(([name, days, solved, avg_mark, weak], i) => ({ id: i + 1, name, days, solved, avg_mark, weak, streak: days })),

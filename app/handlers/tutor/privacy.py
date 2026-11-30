@@ -128,7 +128,14 @@ class PrivacyMixin:
 
     async def ask_switch_role(self, message: NormalizedMessage) -> None:
         info = await self.role_switch_info(message.user_id)
-        lines = ["🔄 Сменить роль?", "", "Я снова спрошу «Кто ты?» — ученик, родитель или учитель."]
+        if {"teacher", "parent"} <= set(await self.roles_of(message.user_id)):
+            lines = ["🔄 Сменить роль?", "", "Кабинет учителя закроется, останется режим родителя. Дети останутся подключены, "
+                     "классы и задания сохранятся. Вернуться можно кнопкой «👩‍🏫 Я ещё и учитель»."]
+            info["teacher"], info["children"] = False, 0
+            back = "t_prof"
+        else:
+            lines = ["🔄 Сменить роль?", "", "Я снова спрошу «Кто ты?» — ученик, родитель или учитель."]
+            back = "t_prof" if info["teacher"] else "parent_menu"
         if info["teacher"]:
             lines.append("Классы, задания и профиль учителя сохранятся: нажмёте снова «Я учитель» — всё будет на месте.")
         if info["children"]:
@@ -138,13 +145,19 @@ class PrivacyMixin:
             lines.append("⚠️ Ваш ID записан учителем в настройках сервера (TEACHER_IDS) — кабинет учителя останется.")
         await self._quiet(message, "\n".join(lines),
                           keyboard=_kb([[_btn("✅ Да, сменить роль", "role_switch_yes")],
-                                        [_back("t_prof" if info["teacher"] else "parent_menu")]]))
+                                        [_back(back)]]))
 
     async def switch_role(self, uid: int) -> None:
-        """Убираем роль учителя и родителя (данные класса сохраняются), чтобы человек выбрал роль заново."""
+        """Убираем роль (данные класса сохраняются), чтобы человек выбрал её заново. Если человек и учитель,
+        и родитель — убираем только учителя: дети остаются подключены."""
+        both = {"teacher", "parent"} <= set(await self.roles_of(uid))
         teachers = [t for t in load_json(await self.redis.get_state("teachers"), []) if t != uid]
         await self.redis.set_state("teachers", json.dumps(teachers))
         await self.redis.delete_state(f"teacher_req_{uid}")
+        if both:
+            await self.redis.delete_state(f"mode_{uid}")
+            await self._reset_modes(uid)
+            return
         for child in await self._children_of(uid):
             parents = await self._parents_of(child)
             await self._save_profile(child, parents=json.dumps([p for p in parents if p.get("user_id") != uid]))
@@ -161,7 +174,10 @@ class PrivacyMixin:
 
     async def switch_role_yes(self, message: NormalizedMessage) -> None:
         await self.switch_role(message.user_id)
-        await self.ask_role(message)
+        if "parent" in await self.roles_of(message.user_id):
+            await self.show_parent_menu(message)
+        else:
+            await self.ask_role(message)
 
     async def choose_teacher(self, message: NormalizedMessage) -> None:
         """«👩‍🏫 Я учитель». По умолчанию кабинет открывается сразу (TEACHER_APPROVAL=false), администратору — только
