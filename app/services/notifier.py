@@ -5,10 +5,18 @@ from typing import Callable, Optional
 
 from app.services import daily as daily_rules
 from app.services import progress as topic_progress
+from app.services.api_client import MaxApiError
 from app.services.profiles import ProfileStore
 
 logger = logging.getLogger(__name__)
 CHECK_EVERY_SECONDS = 60
+
+
+def _unreachable(e: MaxApiError) -> bool:
+    """MAX не доставит сообщение и через минуту: диалог приостановлен или не найден."""
+    code = e.data.get("code") if isinstance(e.data, dict) else None
+    return (e.status, code) == (404, "error.not.found") or (
+        (e.status, code) == (403, "chat.denied") and "error.dialog.suspended" in str(e.data))
 
 
 async def notify_once(session_factory: Callable, make_handler: Callable, make_message: Callable) -> int:
@@ -30,7 +38,16 @@ async def notify_once(session_factory: Callable, make_handler: Callable, make_me
             try:
                 async with session_factory() as session:
                     handler = make_handler(session)
-                    await handler.run_scheduled(make_message(profile), action)
+                    try:
+                        await handler.run_scheduled(make_message(profile), action)
+                    except MaxApiError as e:
+                        # Остальные действия пишут родителям и учителю: их недоступность ученика на паузу не ставит
+                        if action not in ("daily", "ping", "report") or not _unreachable(e):
+                            raise
+                        await handler._save_profile(profile["user_id"], notify_paused=True)
+                        logger.warning("Ученик %s недоступен в MAX (%s): рассылка на паузе, пока не вернётся",
+                                       profile["user_id"], e)
+                        continue
                 sent += 1
                 logger.info("Отправлено «%s» ученику %s", action, profile["user_id"])
             except Exception:

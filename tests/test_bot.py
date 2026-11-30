@@ -88,7 +88,9 @@ class FakeApi:
     async def download_file(self, url, max_bytes=0):
         if url in self.files: return self.files[url]
         return None if url == "broken" else OGG_OPUS
-mod('app.services.api_client', MaxApiClient=FakeApi)
+class MaxApiError(Exception):
+    def __init__(self, status, data): self.status = status; self.data = data; super().__init__(f"MAX API error {status}: {data}")
+mod('app.services.api_client', MaxApiClient=FakeApi, MaxApiError=MaxApiError)
 
 class FakeRedis:
     def __init__(self): self.d = {}
@@ -505,6 +507,28 @@ async def main():
     redis.d.pop(f"seen_{D}", None); await say(D, "привет, я тут")                      # ученик вернулся
     assert db.rows[D].notify_paused is False
     sent, out = await tick(10, 16, 1); assert sent == 1 and "Задание на сегодня" in last(out)
+    # MAX отказывает: недоступный ученик — одна попытка и пауза; временный сбой — повторяем; отказ родителю — не пауза
+    tries = []; real_run = UserHandler.run_scheduled
+    async def tick_fail(err, hh=16, mm=1, day=11):
+        async def run(self, message, action): tries.append(action); raise err
+        UserHandler.run_scheduled = run
+        try: return await tick(day, hh, mm)
+        finally: UserHandler.run_scheduled = real_run
+    suspended = MaxApiError(403, {"code": "chat.denied", "message": "Key: error.dialog.suspended, args: [1,]."})
+    for err in (suspended, MaxApiError(404, {"code": "error.not.found", "message": "error.not.found"})):
+        db.rows[D].notify_paused = False; db.rows[D].last_daily_date = None; tries.clear()
+        assert (await tick_fail(err))[0] == 0 and (await tick_fail(err, mm=2))[0] == 0
+        assert tries == ["daily"] and db.rows[D].notify_paused is True
+        redis.d.pop(f"seen_{D}", None); await say(D, "я снова тут"); assert db.rows[D].notify_paused is False
+        sent, out = await tick(11, 16, 3); assert sent == 1 and "Задание на сегодня" in last(out)
+    for err in (MaxApiError(403, {"code": "access.denied"}), MaxApiError(403, {"code": "chat.denied", "message": "no"}), MaxApiError(404, {"raw": "x"}), MaxApiError(429, {}),
+                MaxApiError(500, []), TimeoutError()):
+        db.rows[D].last_daily_date = None; tries.clear()
+        await tick_fail(err); await tick_fail(err, mm=2)
+        assert tries == ["daily", "daily"] and db.rows[D].notify_paused is False, err
+    tries.clear(); db.rows[D].parents = json.dumps([{"user_id": 1}])
+    await tick_fail(suspended, day=8, hh=18); assert "parent_report" in tries and db.rows[D].notify_paused is False
+    db.rows[D].parents = None; db.rows[D].last_daily_date = at(11, 0, 0).date().isoformat()
     db.rows[D].tz_offset = 120                                                         # другой часовой пояс (UTC+2)
     assert (await tick(11, 16, 1))[0] == 0                                             # там ещё 13:01
     prog.now = lambda: datetime.now(timezone.utc)
@@ -2569,6 +2593,14 @@ async def test_app_only():
         t0 = st["tasks"][0]
         r = await A.chat_open(KID, "asg", {"code": t0["code"], "aid": t0["id"]})
         assert any("Вопрос" in m["text"] for m in r["messages"]), r["messages"][-1]
+        # пауза рассылки снимается, когда ученик открыл приложение или написал в чат; чат при этом не теряется
+        for comeback in (lambda: A.state(KID), lambda: say(KID, "привет"), lambda: press(KID, "plan_resume")):
+            db.rows[KID].notify_paused = True; redis.d.pop(f"seen_{KID}", None); chat = db.rows[KID].chat_id
+            await comeback(); assert db.rows[KID].notify_paused is False and db.rows[KID].chat_id == chat
+        PA = 9883; redis.d[f"children_{PA}"] = json.dumps([KID]); db.rows[KID].notify_paused = True
+        db.rows[KID].parents = json.dumps([{"user_id": PA, "name": "П"}])
+        redis.d.pop(f"seen_{KID}", None); await A.state(PA, KID); assert db.rows[KID].notify_paused is True   # смотрит родитель
+        redis.d.pop(f"children_{PA}"); db.rows[KID].parents = None; db.rows[KID].notify_paused = False
         assert (await A.state(KID))["role"] == "student"                                                  # приложение — как раньше
     finally:
         settings.APP_ONLY = False

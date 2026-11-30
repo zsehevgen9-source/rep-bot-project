@@ -86,6 +86,8 @@ class MiniAppAPI(AccountMixin, TeacherAPIMixin, ExtrasAPIMixin):
                 role = "parent_view"
             elif grade:
                 role = "student"
+                # Чат закрыт, занятия идут в приложении: его открытие и есть активность ученика (снимает паузу рассылки)
+                await h._touch_activity(NormalizedMessage(chat_id=None, user_id=uid, message_id="", text=None, payload=None))
             else:
                 role = await h.current_mode(uid) or "new"
             result: Dict[str, Any] = {

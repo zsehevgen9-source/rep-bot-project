@@ -50,6 +50,8 @@ class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, Diagnostic
         command = (message.text or "").strip().lower()
         if command == "/whoami" and not (message.is_callback or message.audio_url or message.file_url):
             return False
+        if await self._get_grade(message.user_id):   # ученик отозвался — снимаем паузу рассылки
+            await self._touch_activity(message)
         url = getattr(self.api, "app_url", "") or await miniapp_url_any(self.redis)
         text = ("📱 Маячок теперь работает в приложении.\n\n"
                 "Там всё: уроки и задания, тренажёр и игры, отчёты для родителей, кабинет учителя. "
