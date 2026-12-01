@@ -34,15 +34,15 @@ class ProgramMixin:
 
     async def program_topic_now(self, uid: int, grade: int, subject_id: str) -> Optional[str]:
         topics = programs.current_topics(grade, subject_id, await self._local_date(uid),
-                                         school=await self.student_school(uid))
+                                         school=await self.program_source(uid, subject_id))
         return topics[0] if topics else None
 
     async def program_passed(self, uid: int, grade: int, subject_id: str) -> List[str]:
-        return programs.passed_topics(grade, subject_id, await self._local_date(uid), school=await self.student_school(uid))
+        return programs.passed_topics(grade, subject_id, await self._local_date(uid), school=await self.program_source(uid, subject_id))
 
     async def show_program(self, message: NormalizedMessage, grade: int, subject_id: str) -> None:
         uid = message.user_id
-        sch = await self.student_school(uid)
+        sch = await self.program_source(uid, subject_id)
         quarters = programs.quarters(grade, subject_id, sch)
         if not quarters:
             await self.ask_topic(message, subject_id, grade)

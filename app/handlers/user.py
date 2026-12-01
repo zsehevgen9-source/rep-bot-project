@@ -10,6 +10,7 @@ from app.handlers.tutor.core import CoreMixin
 from app.handlers.tutor.privacy import PrivacyMixin
 from app.handlers.tutor.teacher import TeacherMixin
 from app.handlers.tutor.schools import SchoolMixin
+from app.handlers.tutor.ktp import KtpMixin
 from app.handlers.tutor.lighthouse import LighthouseMixin
 from app.handlers.tutor.chest import ChestMixin
 from app.handlers.tutor.lightning import LightningMixin
@@ -36,7 +37,7 @@ from app.handlers.tutor.tutorial import KIDS_MAX_GRADE, TutorialMixin
 
 class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, DiagnosticMixin, DailyMixin, TutorialMixin,
                   RewardsMixin, VoiceAdminMixin, TimezoneMixin, ScheduleMixin, LessonMixin,
-                  ProgramMixin, HomeworkMixin, ParentMixin, FamilyMixin, DemoMixin, PrivacyMixin, SchoolMixin, TeacherMixin, TeacherExtrasMixin, LighthouseMixin, ChestMixin, LightningMixin, InterestsMixin, FlashcardsMixin, BaseHandler):
+                  ProgramMixin, HomeworkMixin, ParentMixin, FamilyMixin, DemoMixin, PrivacyMixin, SchoolMixin, KtpMixin, TeacherMixin, TeacherExtrasMixin, LighthouseMixin, ChestMixin, LightningMixin, InterestsMixin, FlashcardsMixin, BaseHandler):
 
     # ---------- 📱 режим «только приложение»: чат MAX — для уведомлений, занятия — в мини-приложении ----------
 

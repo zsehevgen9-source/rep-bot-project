@@ -2695,6 +2695,121 @@ async def test_schools():
     print("   Школы: учитель сам находит или добавляет школу, программа — школы класса, /schools, объединение: OK")
 
 
+def make_docx(grade, lessons, dated=True):
+    """Маленький Word-файл КТП как из Конструктора: «ПОУРОЧНОЕ ПЛАНИРОВАНИЕ», «N КЛАСС», таблица уроков."""
+    import io, zipfile
+    from xml.sax.saxutils import escape
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    p = lambda t: f"<w:p><w:r><w:t>{escape(t)}</w:t></w:r></w:p>"
+    cell = lambda t: f"<w:tc>{p(t)}</w:tc>"
+    rows = "<w:tr>" + "".join(cell(x) for x in ("№ п/п", "Тема урока", "Количество часов", "Дата изучения")) + "</w:tr>"
+    for i, (topic, d) in enumerate(lessons, 1):
+        rows += "<w:tr>" + "".join(cell(x) for x in (str(i), topic, "1", d if dated else "")) + "</w:tr>"
+    rows += "<w:tr>" + cell("ОБЩЕЕ КОЛИЧЕСТВО ЧАСОВ ПО ПРОГРАММЕ") + cell(str(len(lessons))) + "</w:tr>"
+    xml = (f'<w:document {W}><w:body>{p("ТЕМАТИЧЕСКОЕ ПЛАНИРОВАНИЕ")}{p(f"{grade} КЛАСС")}'
+           f'<w:tbl><w:tr>{cell("1.1")}{cell("Раздел про всё")}{cell("10")}</w:tr></w:tbl>'
+           f'{p("ПОУРОЧНОЕ ПЛАНИРОВАНИЕ")}{p(f"{grade} КЛАСС")}<w:tbl>{rows}</w:tbl></w:body></w:document>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+def make_xlsx(lessons):
+    """Excel с уроками: номер, тема, дата (числом, как хранит Excel)."""
+    import io, zipfile
+    from datetime import date as _d
+    from xml.sax.saxutils import escape
+    S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    rows = '<row><c t="inlineStr"><is><t>№</t></is></c><c t="inlineStr"><is><t>Тема урока</t></is></c><c t="inlineStr"><is><t>Дата</t></is></c></row>'
+    for i, (topic, d) in enumerate(lessons, 1):
+        serial = (_d(*d) - _d(1899, 12, 30)).days
+        rows += f'<row><c><v>{i}</v></c><c t="inlineStr"><is><t>{escape(topic)}</t></is></c><c><v>{serial}</v></c></row>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/workbook.xml", f"<workbook {S}/>")
+        z.writestr("xl/worksheets/sheet1.xml", f"<worksheet {S}><sheetData>{rows}</sheetData></worksheet>")
+    return buf.getvalue()
+
+
+async def test_ktp():
+    """КТП учителя: файл Word/Excel → темы с датами, проверка перед применением, свой класс, «сейчас проходим тему»."""
+    import base64 as _b64
+    from contextlib import asynccontextmanager
+    from datetime import date as _d, timedelta as _td
+    from app.webapp.api import ApiError, MiniAppAPI
+    from app.services.ktp import parse_ktp, to_program, KtpError
+    from app.services.programs import programs as P
+    @asynccontextmanager
+    async def session_factory():
+        yield db
+    A = MiniAppAPI(lambda session: UserHandler(api, session, redis), session_factory, "mayachok_bot")
+    async def fails(coro, status=400):
+        try: await coro; assert False, "ожидалась ошибка"
+        except ApiError as e: assert e.status == status, (e.status, e.message); return e
+    h = UserHandler(api, db, redis)
+    # уроки на весь учебный год, урок в неделю, по понедельникам — от 1 сентября
+    today = await h._local_date(9901)
+    year = today.year if today.month >= 9 else today.year - 1
+    start = _d(year, 9, 1)
+    lessons = [(f"Урок КТП {i + 1}", start + _td(days=7 * i)) for i in range(34)]
+    dated = [(t, d.strftime("%d.%m.%Y")) for t, d in lessons]
+    # разбор: Word с датами, Word без дат, Excel с датами-числами; тематическое планирование не берётся
+    sec = parse_ktp(make_docx(7, dated), "ktp.docx"); assert [(s["grade"], len(s["lessons"])) for s in sec] == [(7, 34)]
+    assert sec[0]["lessons"][0] == {"topic": "Урок КТП 1", "date": "09-01"}
+    prog = to_program(sec[0]["lessons"]); assert sum(len(q) for q in prog["quarters"]) == 34 and len(prog["dates"]) == 34
+    nodates = to_program(parse_ktp(make_docx(7, dated, dated=False), "x.docx")[0]["lessons"])
+    assert nodates["dates"] is None and sorted(len(q) for q in nodates["quarters"]) == [8, 8, 9, 9]
+    sec = parse_ktp(make_xlsx([(t, (d.year, d.month, d.day)) for t, d in lessons[:5]]), "ktp.xlsx")
+    assert [l["date"] for l in sec[0]["lessons"]][:2] == ["09-01", "09-08"]
+    for bad in (b"hello world" * 20, b"PK\x03\x04 broken" * 20):
+        try: parse_ktp(bad, "a.docx"); assert False
+        except KtpError: pass
+    # учитель алгебры 7А и 7Б; в 7Б алгебру ведёт другой учитель
+    T, T2, K1, K2 = 9901, 9902, 9903, 9904
+    for t in (T, T2):
+        await say(ADMIN, f"/add_teacher {t}")
+    for t, nm, cls in ((T, "Ольга Ивановна", "7А"), (T2, "Пётр Ильич", "7Б")):
+        await say(t, "/teacher"); await school_vk(t); await press(t, "t_kind_subject"); await press(t, "t_subj_math")
+        await press(t, "t_subj_done"); await say(t, nm); await press(t, "t_new_7"); await press(t, f"t_name_7_{cls}")
+    cA, cB = json.loads(redis.d[f"tclasses_{T}"])[0], json.loads(redis.d[f"tclasses_{T2}"])[0]
+    for kid, nm, code in ((K1, "Аня", cA), (K2, "Боря", cB)):
+        await say(kid, "/start"); await say(kid, nm); await press(kid, "grade_7"); await say(kid, f"/join {code}")
+    info = await A.ktp_info(T, cA, "math"); assert info["label"].startswith("примерная") and not info["own"]
+    # загрузка: проверка → «всё верно» → программа класса
+    f64 = _b64.b64encode(make_docx(7, dated)).decode()
+    pre = await A.ktp_parse(T, cA, "math", "data:application/octet-stream;base64," + f64, "Алгебра 7.docx")
+    g = pre["grades"][0]; assert g["grade"] == 7 and g["lessons"] == 34 and g["dated"] and g["first"][0] == "Урок КТП 1"
+    weeks = max(0, (today - start).days // 7)
+    if today.month not in (6, 7, 8):
+        assert g["now"] == f"Урок КТП {min(34, weeks + 1)}", (g["now"], weeks)
+    assert "Урок КТП 1" not in await h.program_passed(K1, 7, "math")                          # до «всё верно» — как было
+    assert (await A.ktp_apply(T, cA, "math"))["grades"] == [7]
+    await fails(A.ktp_apply(T, cA, "math"), 409)                                                # второй раз — устарело
+    assert "Урок КТП 1" in await h.program_passed(K1, 7, "math")                               # ученик 7А — по КТП учителя
+    assert "Урок КТП 1" not in await h.program_passed(K2, 7, "math")                           # 7Б — другой учитель
+    info = await A.ktp_info(T, cA, "math"); assert info["own"] and info["label"].startswith("КТП учителя (Алгебра 7.docx")
+    cls = await A.teacher_class(T, cA); assert [s["program"] for s in cls["subjects"] if s["id"] == "math"][0].startswith("КТП учителя")
+    # 📍 сейчас проходим тему: темп класса — от отмеченной темы
+    r = await A.ktp_now(T, cA, "math", 20); assert r["topic"] == "Урок КТП 21"
+    assert (await A.ktp_info(T, cA, "math"))["current"] == 20
+    assert (await h.program_passed(K1, 7, "math"))[-1] == "Урок КТП 21"
+    await fails(A.ktp_now(T, cA, "math", 999)); await fails(A.ktp_now(T, cA, "math", "x"))
+    # без своего КТП: отметить тему в программе класса (примерной)
+    r = await A.ktp_now(T2, cB, "math", 3); base = P.topics(7, "math", "vk")
+    assert r["topic"] == base[3] and (await h.program_passed(K2, 7, "math"))[-1] == base[3]
+    # ошибки: чужой класс, не свой предмет, файл другого класса, не файл
+    await fails(A.ktp_parse(T, cB, "math", f64, "a.docx"), 404)
+    await fails(A.ktp_parse(T, cA, "rus", f64, "a.docx"))
+    e = await fails(A.ktp_parse(T, cA, "math", _b64.b64encode(make_docx(5, dated)).decode(), "a.docx"))
+    assert "5" in e.message and "7 класс" in e.message
+    e = await fails(A.ktp_parse(T, cA, "math", _b64.b64encode(b"x" * 500).decode(), "a.txt")); assert e.code == "ktp"
+    # вернуть программу школы
+    r = await A.ktp_reset(T, cA, "math"); assert r["label"].startswith("примерная")
+    assert "Урок КТП 1" not in await h.program_passed(K1, 7, "math")
+    print("   КТП учителя: Word и Excel → уроки с датами, проверка, свой класс, «сейчас проходим тему»: OK")
+
+
 async def test_lighthouse():
     """«🗼 Мой маяк»: серия, заморозка раз в неделю, этапы стройки и картинка маяка."""
     from datetime import date
@@ -3224,6 +3339,7 @@ asyncio.run(test_family_and_class_extras())
 asyncio.run(test_roles_and_homeroom())
 asyncio.run(test_app_only())
 asyncio.run(test_schools())
+asyncio.run(test_ktp())
 asyncio.run(test_lighthouse())
 asyncio.run(test_chest())
 asyncio.run(test_lightning())

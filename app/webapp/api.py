@@ -132,7 +132,7 @@ class MiniAppAPI(AccountMixin, TeacherAPIMixin, ExtrasAPIMixin):
                 "weak": counts["weak"],
                 "level": LEVEL_NAMES[await h._subject_level(uid, sid)],
                 "textbook": await h._textbook(uid, sid),
-                "now": programs.current_topics(grade, sid, today, school=school)[:3],
+                "now": programs.current_topics(grade, sid, today, school=await h.program_source(uid, sid))[:3],
                 "topics": [
                     {"topic": e["topic"], "status": e.get("status")}
                     for e in sorted(entries, key=lambda e: e.get("last_seen") or "", reverse=True)

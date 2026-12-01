@@ -92,7 +92,7 @@ class LessonMixin:
         )
         # Сначала — темы, которые сейчас идут по программе, потом — недавние темы ученика
         topics: List[str] = list(programs.current_topics(grade, subject_id, await self._local_date(uid),
-                                                         school=await self.student_school(uid)))
+                                                         school=await self.program_source(uid, subject_id)))
         for e in recent:
             if e["topic"] not in topics:
                 topics.append(e["topic"])

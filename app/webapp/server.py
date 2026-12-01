@@ -205,6 +205,9 @@ def create_app(api: MiniAppAPI, bot_token: str) -> web.Application:
     async def teacher_class(request: web.Request) -> web.Response:
         return _json(await api.teacher_class(user_id(request), request.query.get("code")))
 
+    async def ktp_info(request: web.Request) -> web.Response:
+        return _json(await api.ktp_info(user_id(request), request.query.get("code"), request.query.get("subject_id")))
+
     async def teacher_student(request: web.Request) -> web.Response:
         return _json(await api.teacher_student(user_id(request), request.query.get("code"), query_int(request, "student")))
 
@@ -270,6 +273,11 @@ def create_app(api: MiniAppAPI, bot_token: str) -> web.Application:
     app.router.add_post("/api/delete_me", post(api.delete_me))
     app.router.add_get("/api/teacher", teacher_home)
     app.router.add_get("/api/schools", schools_search)
+    app.router.add_get("/api/teacher/ktp", ktp_info)
+    app.router.add_post("/api/teacher/ktp/parse", post(api.ktp_parse, "code", "subject_id", "file", "name"))
+    app.router.add_post("/api/teacher/ktp/apply", post(api.ktp_apply, "code", "subject_id"))
+    app.router.add_post("/api/teacher/ktp/now", post(api.ktp_now, "code", "subject_id", "index"))
+    app.router.add_post("/api/teacher/ktp/reset", post(api.ktp_reset, "code", "subject_id"))
     app.router.add_post("/api/teacher/school", post(api.teacher_school, "school_id", "name", "place"))
     app.router.add_post("/api/teacher/profile", post(api.teacher_profile, "kind", "subjects", "name", "homeroom"))
     app.router.add_post("/api/teacher/class/new", post(api.teacher_class_new, "grade", "name"))

@@ -1811,6 +1811,12 @@
         (c.today || []).map((t) => el("div", { class: "card today-topic" },
           el("div", { class: "body" }, el("div", { class: "meta" }, `⚡ Сегодня по программе · ${t.subject}`), el("div", { class: "title" }, t.topic)),
           el("button", { class: "btn small", onclick: () => quick(c, t) }, "Задать"))),
+        (c.subjects || []).length ? el("div", { class: "section" },
+          el("div", { class: "section-head" }, el("h2", {}, "📚 Программа")),
+          el("div", { class: "list" }, c.subjects.map((sub) => el("div", { class: "item flat" },
+            el("div", { class: "body" }, el("div", { class: "title" }, sub.title),
+              el("div", { class: "meta" }, (sub.program || "") + (sub.now && sub.now[0] ? ` · сейчас: ${sub.now[0]}` : ""))),
+            el("button", { class: "btn small secondary", "aria-label": `Программа: ${sub.title}`, onclick: () => programSheet(c, sub) }, "Изменить"))))) : null,
         el("div", { class: "btn-row" },
           el("button", { class: "btn secondary small", onclick: () => teachersSheet(c) }, "👩‍🏫 Учителя"),
           c.homeroom ? el("button", { class: "btn secondary small", onclick: () => parentsSheet(c) }, "👨‍👩‍👧 Родители класса") : null),
@@ -1824,6 +1830,56 @@
         el("div", { class: "section" }, el("button", { class: "btn secondary danger", onclick: () => removeClass(c) }, c.owner ? "🗑 Удалить класс" : "🚪 Отключиться от класса")),
       );
     };
+    // 📚 Программа предмета: загрузить свой КТП (Word, Excel, PDF) или отметить, какую тему проходим сейчас
+    async function programSheet(cls, sub) {
+      let info;
+      try { info = await api(`/api/teacher/ktp?code=${cls.code}&subject_id=${sub.id}`); } catch (e) { return toast(e.message); }
+      let close;
+      const file = el("input", { type: "file", accept: ".docx,.xlsx,.pdf", style: "display:none" });
+      file.addEventListener("change", () => { const f = file.files[0]; if (f) { close(); uploadKtp(cls, sub, f); } });
+      close = sheet(el("h2", {}, `📚 ${sub.title} · ${cls.name}`),
+        el("p", { class: "muted", style: "margin:6px 0 12px" }, `Сейчас: ${info.label}.` + (info.current !== null ? ` Тема по программе: «${info.topics[info.current]}».` : "")),
+        file,
+        el("button", { class: "btn", onclick: () => file.click() }, "📎 Загрузить свой КТП"),
+        el("p", { class: "muted", style: "margin:6px 4px 12px;font-size:14px" }, "Файл рабочей программы в Word, Excel или PDF — с разделом «Поурочное планирование». Перед применением покажу, что нашёл."),
+        info.topics.length ? el("button", { class: "btn secondary", onclick: () => { close(); nowSheet(cls, sub, info); } }, "📍 Сейчас проходим тему…") : null,
+        info.own ? el("button", { class: "btn secondary danger", style: "margin-top:10px", onclick: async () => {
+          try { const r = await api("/api/teacher/ktp/reset", { code: cls.code, subject_id: sub.id }); close(); toast(`Вернул: ${r.label}`, 3000); openClass(cls.code); } catch (e) { toast(e.message); }
+        } }, "↩️ Убрать мой КТП") : null);
+    }
+    async function uploadKtp(cls, sub, f) {
+      if (f.size > 6 * 1024 * 1024) return toast("Файл больше 6 МБ — сохраните только поурочное планирование", 4000);
+      toast(f.name.toLowerCase().endsWith(".pdf") ? "Читаю PDF — это может занять до минуты" : "Читаю файл…", 4000);
+      const data = await new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(f); });
+      let pre;
+      try { pre = await api("/api/teacher/ktp/parse", { code: cls.code, subject_id: sub.id, file: data, name: f.name }); } catch (e) { return toast(e.message, 5000); }
+      let close;
+      close = sheet(el("h2", {}, "Проверьте, всё ли верно"),
+        el("p", { class: "muted", style: "margin:6px 0 10px" }, `${pre.subject}: вот что я нашёл в файле «${f.name}»`),
+        el("div", { class: "list" }, pre.grades.map((g) => el("div", { class: "item flat" },
+          el("div", { class: "ico", style: tint("#0f766e") }, g.grade),
+          el("div", { class: "body" }, el("div", { class: "title" }, `${g.grade} класс: ${g.lessons} уроков` + (g.dated ? ", даты есть" : ", без дат")),
+            el("div", { class: "meta" }, `Первые: ${g.first.join("; ")}`),
+            g.now ? el("div", { class: "meta" }, `Сейчас по ${g.dated ? "датам" : "четвертям"}: «${g.now}»`) : null)))),
+        pre.grades.some((g) => !g.dated) ? el("p", { class: "muted", style: "margin:10px 4px 0;font-size:14px" }, "Дат в файле нет — темы разложу по четвертям. Точнее будет, если потом отметите «📍 Сейчас проходим тему».") : null,
+        el("div", { class: "btn-row" }, el("button", { class: "btn secondary", onclick: () => close() }, "Отмена"),
+          el("button", { class: "btn", onclick: async () => {
+            try { const r = await api("/api/teacher/ktp/apply", { code: cls.code, subject_id: sub.id }); close(); toast(`✅ КТП применён: ${r.grades.join(", ")} класс`, 3500); openClass(cls.code); } catch (e) { toast(e.message); }
+          } }, "✅ Всё верно")));
+    }
+    function nowSheet(cls, sub, info) {
+      let close;
+      const pick = async (i) => {
+        try { const r = await api("/api/teacher/ktp/now", { code: cls.code, subject_id: sub.id, index: i }); close(); toast(`📍 Сейчас: «${r.topic}». Дальше пойдём от неё`, 3500); openClass(cls.code); } catch (e) { toast(e.message); }
+      };
+      const items = info.topics.map((t, i) => el("button", { class: "item", id: `ktp-${i}`, onclick: () => pick(i) },
+        el("div", { class: "ico", style: tint(i === info.current ? "#f59e0b" : "#9ca3af") }, i + 1),
+        el("div", { class: "body" }, el("div", { class: "title" }, t), i === info.current ? el("div", { class: "meta" }, "сейчас по программе") : null)));
+      close = sheet(el("h2", {}, "📍 Какую тему проходите сейчас?"),
+        el("p", { class: "muted", style: "margin:6px 0 10px" }, "Нажмите на тему — задания и «Сегодня по программе» пойдут от неё."),
+        el("div", { class: "list" }, items));
+      setTimeout(() => { const cur = document.getElementById(`ktp-${info.current}`); if (cur) cur.scrollIntoView({ block: "center" }); }, 50);
+    }
     function parentsSheet(cls) {
       const list = cls.parents || [];
       const withP = list.filter((p) => p.parents).length;
@@ -2243,6 +2299,10 @@
       if (path === "/api/class/join") { this.cfg.tclass = { name: "5А", teachers: ["Анна Петровна"] }; return this.cfg; }
       if (path === "/api/class/leave") { this.cfg.tclass = null; return this.cfg; }
       if (path === "/api/delete_me") { this.role = "new"; return { ok: true }; }
+      if (path.startsWith("/api/teacher/ktp?")) return { label: "КТП школы", own: false, subject: "Математика", current: 2, topics: ["Натуральные числа", "Делимость", "Обыкновенные дроби", "Сложение дробей", "Вычитание дробей", "Умножение дробей"] };
+      if (path === "/api/teacher/ktp/parse") return { subject: "Математика", grades: [{ grade: 5, lessons: 170, dated: true, first: ["Натуральные числа", "Запись чисел", "Делимость"], now: "Сложение дробей" }] };
+      if (path === "/api/teacher/ktp/apply") return { grades: [5] };
+      if (path === "/api/teacher/ktp/now") return { topic: "Делимость" };
       if (path.startsWith("/api/schools")) return { schools: decodeURIComponent(path).toLowerCase().includes("верхн") ? [{ id: "vk", title: "СОШ п. Верхнеказымский" }] : [] };
       if (path === "/api/teacher/school") { this.school = body.school_id ? { id: "vk", title: "СОШ п. Верхнеказымский" } : { id: "new1", title: [body.name, body.place].filter(Boolean).join(", ") }; return {}; }
       if (path === "/api/teacher") return { school: new URLSearchParams(location.search).get("noschool") && !this.school ? null : (this.school || { id: "vk", title: "СОШ п. Верхнеказымский" }), profile: { kind: "subject", subjects: ["math"], homeroom: true, homeroom_ok: true, name: "Анна Петровна" }, subject_options: [{ id: "math", title: "Математика" }, { id: "phys", title: "Физика" }],
@@ -2252,7 +2312,7 @@
         week: { active: 18, solved: 214 },
         students: [["Маша", 6, 31, 4.6, 1], ["Даня", 4, 18, 4.0, 2], ["Ира", 7, 40, 4.8, 0], ["Тимур", 1, 3, null, 3]].map(([name, days, solved, avg_mark, weak], i) => ({ id: i + 1, name, days, solved, avg_mark, weak, streak: days })),
         weak: [{ subject_id: "math", subject: "Математика", topic: "Сложение дробей", count: 7 }, { subject_id: "math", subject: "Математика", topic: "Проценты", count: 4 }],
-        subjects: [{ id: "math", title: "Математика", now: ["Обыкновенные дроби", "Сложение дробей"] }],
+        subjects: [{ id: "math", title: "Математика", now: ["Обыкновенные дроби", "Сложение дробей"], program: "КТП школы" }],
         assignments: [{ id: "3", subject: "Математика", topic: "Сложение дробей", created: "2026-11-02", due: "2026-11-06", done: 19, photos: 15, avg_mark: 4.3 }],
         today: [{ subject_id: "math", subject: "Математика", topic: "Вычитание обыкновенных дробей с одинаковыми знаменателями" }],
         map: { topics: [["Сложение дробей"], ["Проценты"], ["Округление"], ["Деление"]].map(([topic]) => ({ subject_id: "math", subject: "Математика", topic })),

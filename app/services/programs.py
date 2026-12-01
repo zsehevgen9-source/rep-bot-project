@@ -86,7 +86,10 @@ class Programs:
         if not self.loaded:
             self.load()
 
-    def _entry(self, grade: int, subject_id: str, school: Optional[str]) -> Optional[Dict[str, Any]]:
+    def _entry(self, grade: int, subject_id: str, school: Any) -> Optional[Dict[str, Any]]:
+        """school — id школы или уже готовая программа (КТП учителя: {quarters, dates, anchor})."""
+        if isinstance(school, dict):
+            return school
         self._ensure()
         own = self.schools.get(school or "", {}).get(str(grade), {}).get(subject_id)
         return own or self.base.get(str(grade), {}).get(subject_id)
@@ -119,8 +122,18 @@ class Programs:
         if not quarters:
             return None
         today = today or date.today()
-        dates = (self._entry(grade, subject_id, school) or {}).get("dates")
+        entry = self._entry(grade, subject_id, school) or {}
+        dates = entry.get("dates")
         topics_count = sum(len(q) for q in quarters)
+        anchor = entry.get("anchor")
+        if anchor and topics_count:
+            # учитель отметил «сейчас проходим тему…»: дальше идём в среднем темпе предмета (уроков в неделю)
+            try:
+                since = (today - date.fromisoformat(anchor["date"])).days
+                index = int(anchor["i"]) + max(0, int(since / 7 * topics_count / 34))
+            except (KeyError, ValueError, TypeError):
+                index = 0
+            return self._quarter_of_index(quarters, min(index, topics_count - 1)), min(index, topics_count - 1)
         if dates and len(dates) == topics_count:
             # КТП школы с датами уроков: текущая тема — последняя, чья дата уже наступила
             index = by_date(dates, today)
@@ -132,8 +145,19 @@ class Programs:
         quarter, fraction = quarter_position(today)
         done_before = sum(len(q) for q in quarters[:quarter])
         in_quarter = len(quarters[quarter])
+        if not in_quarter:                      # в этой четверти тем нет (КТП короче года)
+            return self._quarter_of_index(quarters, max(0, done_before - 1)), max(0, min(done_before, topics_count) - 1)
         index = done_before + min(in_quarter - 1, int(fraction * in_quarter))
         return quarter, index
+
+    @staticmethod
+    def _quarter_of_index(quarters: List[List[str]], index: int) -> int:
+        total = 0
+        for q, topics in enumerate(quarters):
+            total += len(topics)
+            if index < total:
+                return q
+        return len(quarters) - 1
 
     def passed_topics(self, grade: int, subject_id: str, today: Optional[date] = None,
                       school: Optional[str] = HOME_SCHOOL) -> List[str]:

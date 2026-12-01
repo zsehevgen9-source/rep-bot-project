@@ -640,7 +640,7 @@ class TeacherMixin:
             await self.show_teacher_menu(message)
             return
         topics = programs.current_topics(data["grade"], sid, await self._local_date(uid),
-                                         school=self.class_school(data))[:4]
+                                         school=await self.class_program_source(data, sid))[:4]
         await self.redis.set_state(f"awaiting_tasg_{uid}", json.dumps([code, sid, topics], ensure_ascii=False), ex=3600)
         # копия для кнопок с темами: нажатие кнопки сбрасывает режимы ожидания (awaiting_*)
         await self.redis.set_state(f"t_asgopts_{uid}", json.dumps([code, sid, topics], ensure_ascii=False), ex=3600)

@@ -191,11 +191,74 @@ class TeacherAPIMixin:
                 "weak": [{"subject_id": sid, "subject": subject_title(data["grade"], sid), "topic": topic, "count": n}
                          for (sid, topic), n in sorted(weak.items(), key=lambda kv: -kv[1])[:10]],
                 "subjects": [{"id": sid, "title": title,
-                              "now": programs.current_topics(data["grade"], sid, today, school=h.class_school(data))[:4]}
+                              "now": programs.current_topics(data["grade"], sid, today, school=await h.class_program_source(data, sid))[:4],
+                              "program": await h.ktp_label(data, sid)}
                              for title, sid in SUBJECTS[data["grade"]] if sid in mine_subjects],
                 "assignments": assignments,
                 **(await self.class_extras(h, uid, data)),
             }
+
+    # ---------- 📚 программа предмета в классе: КТП учителя, «сейчас проходим тему» ----------
+
+    async def _my_subject(self, h, uid: int, code: Any, subject_id: Any) -> Dict[str, Any]:
+        from app.webapp.api import ApiError
+        data = await self._class_or_404(h, uid, code)
+        if subject_id not in self._mine_subjects(h, data, uid, await h._tprofile(uid)):
+            raise ApiError(400, "Это не ваш предмет в этом классе")
+        return data
+
+    async def ktp_info(self, uid: int, code: Any, subject_id: Any) -> Dict[str, Any]:
+        async with self._handler() as h:
+            data = await self._my_subject(h, uid, code, subject_id)
+            info = await h.ktp_topics(data, subject_id, uid)
+            mine = await h.teacher_ktp(uid, subject_id, data["grade"])
+            return {**info, "label": await h.ktp_label(data, subject_id), "own": bool(mine and mine.get("file")),
+                    "subject": subject_title(data["grade"], subject_id)}
+
+    async def ktp_parse(self, uid: int, code: Any, subject_id: Any, file: Any, name: Any) -> Dict[str, Any]:
+        """Файл КТП из приложения (base64): разбираем и показываем, что нашли. Применяется после ktp_apply."""
+        import base64
+        from app.services.ktp import KtpError
+        from app.webapp.api import ApiError
+        async with self._handler() as h:
+            data = await self._my_subject(h, uid, code, subject_id)
+            text = str(file or "")
+            try:
+                raw = base64.b64decode(text.split(",", 1)[1] if text.startswith("data:") else text, validate=False)
+            except ValueError:
+                raw = b""
+            if len(raw) < 100:
+                raise ApiError(400, "Файл не получен — попробуйте ещё раз")
+            if len(raw) > 6 * 1024 * 1024:
+                raise ApiError(400, "Файл больше 6 МБ — сохраните программу без картинок или только поурочное планирование")
+            try:
+                return await h.ktp_preview(uid, data, subject_id, raw, str(name or ""))
+            except KtpError as e:
+                raise ApiError(400, str(e), "ktp")
+
+    async def ktp_apply(self, uid: int, code: Any, subject_id: Any) -> Dict[str, Any]:
+        from app.webapp.api import ApiError
+        async with self._handler() as h:
+            await self._my_subject(h, uid, code, subject_id)
+            grades = await h.ktp_apply(uid)
+            if not grades:
+                raise ApiError(409, "Проверка устарела — загрузите файл ещё раз", "expired")
+            return {"grades": grades}
+
+    async def ktp_now(self, uid: int, code: Any, subject_id: Any, index: Any) -> Dict[str, Any]:
+        from app.webapp.api import ApiError
+        async with self._handler() as h:
+            data = await self._my_subject(h, uid, code, subject_id)
+            topic = await h.ktp_set_now(uid, data, subject_id, index if isinstance(index, int) else -1)
+            if not topic:
+                raise ApiError(400, "Нет такой темы")
+            return {"topic": topic}
+
+    async def ktp_reset(self, uid: int, code: Any, subject_id: Any) -> Dict[str, Any]:
+        async with self._handler() as h:
+            data = await self._my_subject(h, uid, code, subject_id)
+            await h.ktp_reset(uid, subject_id, data["grade"])
+            return {"label": await h.ktp_label(data, subject_id)}
 
     async def teacher_student(self, uid: int, code: Any, student: Any) -> Dict[str, Any]:
         from app.webapp.api import ApiError
