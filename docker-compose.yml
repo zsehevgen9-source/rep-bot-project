@@ -76,6 +76,29 @@ services:
         done
     restart: unless-stopped
 
+  redis-backup:
+    # Раз в сутки сохраняет копию Redis (классы, школы, КТП) в папку backups: 14 файлов по кругу
+    image: redis:7-alpine
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f="/backups/redis_$$(( $$(date +%s) / 86400 % 14 )).rdb"
+          # Прошлый файл заменяется, только если новая копия проверена
+          if redis-cli -h redis --rdb /backups/redis_new.tmp && redis-check-rdb /backups/redis_new.tmp >/dev/null && mv /backups/redis_new.tmp "$$f"; then
+            echo "Копия Redis сохранена: $$f"
+          else
+            echo "ОШИБКА: копия Redis не сохранена"
+          fi
+          sleep 86400
+        done
+    restart: unless-stopped
+
   caddy:
     # HTTPS для мини-приложения на сервере (включается строкой COMPOSE_PROFILES=https в .env — см. docs/SERVER.md)
     image: caddy:2-alpine
