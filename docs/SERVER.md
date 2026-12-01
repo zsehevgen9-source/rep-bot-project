@@ -170,6 +170,90 @@ docker compose up -d
 Копии базы (`bot_*.sql`) и Redis (`redis_*.rdb`: классы, школы, КТП) делаются сами раз в сутки в папку `backups` на сервере
 (хранятся 14 последних).
 
+## Восстановить Redis из копии
+
+Нужно, только если пропали классы, школы или КТП. Всё, что записано в Redis после снятия копии, пропадёт.
+Просто положить файл в папку Redis нельзя: он запустится пустым. Прежние данные шаги ниже не удаляют, а откладывают.
+
+Выполняйте на сервере по порядку, в одном окне. Если шаг закончился ошибкой, бота не запускайте.
+
+1. Посмотрите, какие копии есть (дата — у самого файла):
+
+   ```bash
+   cd ~/mayachok && ls -lt backups/redis_*.rdb
+   ```
+
+2. Укажите нужный файл:
+
+   ```bash
+   F=redis_12.rdb
+   ```
+
+3. Остановите бота, копирование и Redis:
+
+   ```bash
+   docker compose stop bot redis-backup redis
+   ```
+
+4. Загрузите копию (весь блок целиком). В конце должно быть «ГОТОВО» и число записей. Запишите имя папки `old_…`:
+
+```bash
+docker compose run --rm --no-deps -T -e F="$F" -v "$PWD/backups:/backups:ro" --entrypoint sh redis -s <<'REDIS'
+set -e
+trap '[ $? = 0 ] || echo "ОШИБКА: бота не запускайте"' EXIT
+redis-check-rdb "/backups/$F" >/dev/null
+cp "/backups/$F" /data/new.rdb
+old=old_$(date +%s); mkdir "/data/$old"
+echo "Прежние данные: $old"
+for x in appendonlydir dump.rdb; do if [ -e "/data/$x" ]; then mv "/data/$x" "/data/$old/"; fi; done
+mv /data/new.rdb /data/dump.rdb
+redis-server --dir /data --appendonly no --save "" --daemonize yes >/dev/null
+for i in $(seq 60); do if [ "$(redis-cli ping 2>/dev/null)" = PONG ]; then break; fi; sleep 1; done
+n=$(redis-cli dbsize); [ "$n" -gt 0 ]
+[ "$(redis-cli config set appendonly yes)" = OK ]
+for i in $(seq 60); do
+  sleep 1; s=$(redis-cli info persistence | tr -d '\r')
+  if echo "$s" | grep -qx aof_rewrite_in_progress:0 && echo "$s" | grep -qx aof_rewrite_scheduled:0; then break; fi
+done
+echo "$s" | grep -qx aof_rewrite_in_progress:0
+echo "$s" | grep -qx aof_last_bgrewrite_status:ok
+redis-cli shutdown nosave
+chown -R redis:redis /data
+echo "ГОТОВО, записей: $n"
+REDIS
+```
+
+5. Запустите Redis и сверьте число записей с шагом 4 (чуть меньше — нормально: у части записей истёк срок):
+
+   ```bash
+   docker compose start redis && sleep 5 && docker compose exec redis redis-cli dbsize
+   ```
+
+6. Если число сошлось, запустите остальное:
+
+   ```bash
+   docker compose start bot redis-backup
+   ```
+
+**Вернуть как было.** Подставьте имя папки из шага 4, выполните блок, затем шаги 5 и 6:
+
+```bash
+docker compose stop bot redis-backup redis
+OLD=old_1234567890
+```
+
+```bash
+docker compose run --rm --no-deps -T -e OLD="$OLD" --entrypoint sh redis -s <<'REDIS'
+set -e
+trap '[ $? = 0 ] || echo "ОШИБКА: бота не запускайте"' EXIT
+[ -d "/data/$OLD/appendonlydir" ]
+new=new_$(date +%s); mkdir "/data/$new"
+for x in appendonlydir dump.rdb; do if [ -e "/data/$x" ]; then mv "/data/$x" "/data/$new/"; fi; done
+for x in appendonlydir dump.rdb; do if [ -e "/data/$OLD/$x" ]; then mv "/data/$OLD/$x" /data/; fi; done
+echo "ВОЗВРАЩЕНО"
+REDIS
+```
+
 ## Если что-то пошло не так
 
 - **`ssh: connect … timed out`** — проверьте IP и что ВМ в статусе Running.
