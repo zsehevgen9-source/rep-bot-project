@@ -170,6 +170,75 @@ docker compose up -d
 Копии базы (`bot_*.sql`) и Redis (`redis_*.rdb`: классы, школы, КТП) делаются сами раз в сутки в папку `backups` на сервере
 (хранятся 14 последних).
 
+## Восстановить базу (Postgres) из копии
+
+Нужно, только если пропали или испортились профили учеников. Всё, что записано в базу после снятия копии, пропадёт.
+Копия загружается в новую базу, и только после проверки базы меняются именами. Прежняя база не удаляется.
+
+Выполняйте на сервере по порядку, в одном окне. Если шаг закончился ошибкой, бота не запускайте.
+
+1. Посмотрите, какие копии есть (дата в имени файла):
+
+   ```bash
+   cd ~/mayachok && ls -lt backups/bot_*.sql
+   ```
+
+2. Укажите нужный файл:
+
+   ```bash
+   F=bot_2026-12-01.sql
+   ```
+
+3. Остановите бота и копирование (база должна работать):
+
+   ```bash
+   docker compose stop bot db-backup
+   ```
+
+4. Загрузите копию (весь блок целиком). В конце должно быть «ГОТОВО» и число профилей. Запишите имя базы `old_…`:
+
+```bash
+docker compose run --rm --no-deps -T -e F="$F" -e PGHOST=db --entrypoint sh db-backup -s <<'POSTGRES'
+set -e
+trap '[ $? = 0 ] || echo "ОШИБКА: бота не запускайте"' EXIT
+export PGUSER="$POSTGRES_USER" PGDATABASE=postgres PGOPTIONS="-c client_min_messages=warning"
+grep -q "PostgreSQL database dump complete" "/backups/$F"
+t=$(date +%s); new="new_$t"; old="old_$t"
+createdb -T template0 "$new" </dev/null
+psql -q -X -v ON_ERROR_STOP=1 --single-transaction -d "$new" -f "/backups/$F" </dev/null >/dev/null
+n=$(psql -X -v ON_ERROR_STOP=1 -d "$new" -Atc "select count(*) from student_profiles" </dev/null); [ "$n" -gt 0 ]
+printf '%s\n' 'alter database :"db" rename to :"old";' 'alter database :"new" rename to :"db";' |
+  psql -q -X -v ON_ERROR_STOP=1 --single-transaction -v db="$POSTGRES_DB" -v old="$old" -v new="$new" -f -
+echo "ГОТОВО, профилей: $n. Прежняя база: $old"
+POSTGRES
+```
+
+5. Запустите бота и копирование, проверьте, что ошибок нет:
+
+   ```bash
+   docker compose start bot db-backup && sleep 20 && docker compose logs --since 1m bot
+   ```
+
+Ошибка `is being accessed by other users` значит, что к базе кто-то подключён (например, DBeaver): закройте его и повторите шаг 4.
+
+**Вернуть как было.** Подставьте имя базы из шага 4, выполните блоки, затем шаг 5:
+
+```bash
+docker compose stop bot db-backup
+OLD=old_1234567890
+```
+
+```bash
+docker compose run --rm --no-deps -T -e OLD="$OLD" -e PGHOST=db --entrypoint sh db-backup -s <<'POSTGRES'
+set -e
+trap '[ $? = 0 ] || echo "ОШИБКА: бота не запускайте"' EXIT
+export PGUSER="$POSTGRES_USER" PGDATABASE=postgres
+printf '%s\n' 'alter database :"db" rename to :"undo";' 'alter database :"old" rename to :"db";' |
+  psql -q -X -v ON_ERROR_STOP=1 --single-transaction -v db="$POSTGRES_DB" -v old="$OLD" -v undo="undo_$(date +%s)" -f -
+echo "ВОЗВРАЩЕНО"
+POSTGRES
+```
+
 ## Восстановить Redis из копии
 
 Нужно, только если пропали классы, школы или КТП. Всё, что записано в Redis после снятия копии, пропадёт.
