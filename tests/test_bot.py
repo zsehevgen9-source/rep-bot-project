@@ -847,6 +847,7 @@ async def main():
     assert pr[prog.topic_key(4, "math", "Тема 1")]["status"] == "weak" and pr[prog.topic_key(4, "math", "Тема 2")]["status"] == "known"
     out = await press(E, "subj_math_4"); assert not [b for b in btns(out) if b[1].startswith("entry_")]
     out = await press(E, "subj_rus_4"); assert btns(out)[0] == ("🧭 Входной тест", "entry_rus_4")   # другой предмет — свой тест
+    prog.now = lambda: real_now() + timedelta(seconds=1)  # часы Windows идут шагами: урок должен быть позже входного теста
     # урок по теме: объяснение → пробный пример → задания на оценку → оценка
     await press(E, "subj_math_4"); out = await say(E, "Дроби")
     assert calls["explain"][-1][2] == "Дроби" and calls["explain"][-1][4] is True       # подробный урок
