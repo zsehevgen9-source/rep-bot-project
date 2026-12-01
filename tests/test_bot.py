@@ -194,6 +194,11 @@ async def press(uid, p):
         n = len(api.sent); await UserHandler(api, db, redis).handle_callback(msg(uid, payload=tz))
         out = api.sent[n + 1:]   # без строки «Запомнил: …»
     return out
+async def school_vk(uid):
+    """Новый учитель выбирает школу пилота (после этого бот спрашивает «Какие классы вы ведёте?»)."""
+    out = await say(uid, "Верхнеказымский"); assert ("СОШ п. Верхнеказымский", "t_sch_vk") in btns(out), btns(out)
+    return await press(uid, "t_sch_vk")
+
 def btns(out):
     return [(b["text"], b.get("payload") or b.get("url")) for m in out for row in (m["keyboard"] or {}).get("buttons", []) for b in row]
 PRAISE_STARTS = ("✅ Верно", "✅ Правильно", "✅ Точно")
@@ -2094,7 +2099,8 @@ async def test_consent():
         # учитель без подтверждения (по умолчанию): кабинет сразу, администратору — уведомление
         TF = 9705
         await say(TF, "/start"); n = len(api.sent); out = await press(TF, "role_teacher")
-        assert "Какие классы вы ведёте?" in last(out)
+        assert "В какой школе вы работаете?" in last(out)
+        out = await school_vk(TF); assert "Какие классы вы ведёте?" in last(out)
         assert any("Новый учитель в боте" in m["text"] and f"/del_teacher {TF}" in m["text"] for m in api.sent[n:])
         out = await say(TF, f"/del_teacher {TF}"); assert "только администратору" in last(out)
         out = await say(ADMIN, f"/del_teacher {TF}"); assert "закрыт" in last(out)
@@ -2110,7 +2116,8 @@ async def test_consent():
         out = await press(TQ, f"t_ok_{TQ}"); assert "только для администратора" in last(out) or "для администратора" in last(out)
         n = len(api.sent); out = await press(ADMIN, f"t_ok_{TQ}")
         assert any("теперь учитель" in m["text"] for m in out)
-        out = await press(TQ, "role_teacher"); assert "Какие классы вы ведёте?" in last(out)
+        out = await press(TQ, "role_teacher"); assert "В какой школе вы работаете?" in last(out)
+        out = await school_vk(TQ); assert "Какие классы вы ведёте?" in last(out)
     finally:
         settings.CONSENT_REQUIRED = False
         settings.TEACHER_APPROVAL = False
@@ -2126,7 +2133,8 @@ async def test_teacher():
     n = len(api.sent); out = await say(ADMIN, f"/add_teacher {T}"); assert any("теперь учитель" in m["text"] for m in out)
     assert any(m["text"].startswith("👩‍🏫 Вам открыт кабинет учителя") for m in api.sent[n:])
     # первый вход: начальные классы или предметник → предметы → имя для учеников
-    out = await say(T, "/start"); assert "Какие классы вы ведёте?" in last(out)
+    out = await say(T, "/start"); assert "В какой школе вы работаете?" in last(out)
+    out = await school_vk(T); assert "Какие классы вы ведёте?" in last(out) and "✅ Школа: СОШ п. Верхнеказымский" in last(out)
     assert btns(out) == [("🧸 Начальные классы", "t_kind_primary"), ("📐 Учитель-предметник", "t_kind_subject")]
     out = await press(T, "t_kind_subject"); assert "Что вы ведёте?" in last(out) and ("▫️ Геометрия", "t_subj_geo_math") in btns(out)
     assert btns(out)[0] == ("▫️ Классный руководитель", "t_subj_homeroom")                 # классное руководство — первым
@@ -2225,7 +2233,7 @@ async def test_teacher():
     # второй учитель-предметник (русский) подключается к тому же классу по коду — ученикам вступать не нужно
     T2 = 9806
     await say(ADMIN, f"/add_teacher {T2}")
-    await say(T2, "/teacher"); await press(T2, "t_kind_subject"); await press(T2, "t_subj_rus"); await press(T2, "t_subj_lit")
+    await say(T2, "/teacher"); await school_vk(T2); await press(T2, "t_kind_subject"); await press(T2, "t_subj_rus"); await press(T2, "t_subj_lit")
     await press(T2, "t_subj_done"); await say(T2, "Ольга Петровна")
     out = await press(T2, "t_add"); out = await press(T2, "t_link"); out = await say(T2, "XXXXXX"); assert "Класса с таким кодом нет" in last(out)
     await press(T2, "t_link"); out = await say(T2, code.lower()); assert "Это код для учеников" in last(out)
@@ -2244,7 +2252,7 @@ async def test_teacher():
     # учитель начальных классов: классы 1–4, предмет — при каждом задании
     T3 = 9807
     await say(ADMIN, f"/add_teacher {T3}")
-    await say(T3, "/teacher"); out = await press(T3, "t_kind_primary"); assert "Как к вам обращаться" in last(out)
+    await say(T3, "/teacher"); await school_vk(T3); out = await press(T3, "t_kind_primary"); assert "Как к вам обращаться" in last(out)
     out = await say(T3, "Анна Сергеевна"); assert "начальные классы" in last(out)
     out = await press(T3, "t_new"); assert [p for _, p in btns(out) if p.startswith("t_new_")] == ["t_new_1", "t_new_2", "t_new_3", "t_new_4"]
     await press(T3, "t_new_2"); out = await press(T3, "t_name_2_2А"); c2 = json.loads(redis.d[f"tclasses_{T3}"])[0]
@@ -2253,7 +2261,7 @@ async def test_teacher():
     # учитель английского: 2–11 классы, к 2А подключается по коду, задания только по английскому
     T4 = 9808
     await say(ADMIN, f"/add_teacher {T4}")
-    await say(T4, "/teacher"); await press(T4, "t_kind_subject"); await press(T4, "t_subj_eng"); await press(T4, "t_subj_done")
+    await say(T4, "/teacher"); await school_vk(T4); await press(T4, "t_kind_subject"); await press(T4, "t_subj_eng"); await press(T4, "t_subj_done")
     await say(T4, "Елена Викторовна")
     out = await press(T4, "t_new"); grades_btn = [p for _, p in btns(out) if p.startswith("t_new_")]
     assert grades_btn == [f"t_new_{g}" for g in range(2, 12)], grades_btn
@@ -2350,7 +2358,7 @@ async def test_family_and_class_extras():
 
     # ---------- учитель ----------
     await say(ADMIN, f"/add_teacher {T}")
-    await say(T, "/teacher"); await press(T, "t_kind_subject"); await press(T, "t_subj_math"); await press(T, "t_subj_done")
+    await say(T, "/teacher"); await school_vk(T); await press(T, "t_kind_subject"); await press(T, "t_subj_math"); await press(T, "t_subj_done")
     await say(T, "Ирина Олеговна")
     await press(T, "t_new"); await press(T, "t_new_5"); out = await press(T, "t_name_5_5А")
     code = json.loads(redis.d[f"tclasses_{T}"])[0]
@@ -2476,7 +2484,7 @@ async def test_roles_and_homeroom():
     for t in (HR, PE, T6):
         await say(ADMIN, f"/add_teacher {t}")
     # «Классный руководитель» — в выборе предметов; можно без предметов
-    await say(HR, "/teacher"); await press(HR, "t_kind_subject")
+    await say(HR, "/teacher"); await school_vk(HR); await press(HR, "t_kind_subject")
     out = await press(HR, "t_subj_homeroom"); assert ("✅ Классный руководитель", "t_subj_homeroom") in btns(out)
     assert ("👍 Готово (выбрано 1)", "t_subj_done") in btns(out)
     out = await press(HR, "t_subj_done"); assert "Как к вам обращаться" in last(out)
@@ -2499,13 +2507,13 @@ async def test_roles_and_homeroom():
     out = await press(HR, f"t_rep_{code}_{KID}"); assert last(out).startswith("📊 Дима, 7 класс"), last(out)
     out = await press(HR, f"t_par_{code}"); assert "• Дима: родитель не подключён" in last(out) and "у 0 из 1" in last(out)
     # предметник подключается по коду — он не классный руководитель: только свой предмет, родителей не видит
-    await say(PE, "/teacher"); await press(PE, "t_kind_subject"); await press(PE, "t_subj_phys"); await press(PE, "t_subj_done")
+    await say(PE, "/teacher"); await school_vk(PE); await press(PE, "t_kind_subject"); await press(PE, "t_subj_phys"); await press(PE, "t_subj_done")
     await say(PE, "Олег Сергеевич"); await press(PE, "t_link"); out = await say(PE, tcode(code))
     assert "✅ Вы подключились к классу «7А»." in last(out) and "Вы — его классный руководитель" not in last(out)
     out = await press(PE, f"t_rep_{code}_{KID}"); assert last(out).startswith("📊 Дима — Физика")
     out = await press(PE, f"t_par_{code}"); assert "Кабинет учителя" in last(out)
     # второй классный руководитель к тому же классу: без своих предметов — не пустит, класс уже с руководителем
-    await say(T6, "/teacher"); await press(T6, "t_kind_subject"); await press(T6, "t_subj_homeroom"); await press(T6, "t_subj_done")
+    await say(T6, "/teacher"); await school_vk(T6); await press(T6, "t_kind_subject"); await press(T6, "t_subj_homeroom"); await press(T6, "t_subj_done")
     await say(T6, "Ирина Павловна"); await press(T6, "t_link"); out = await say(T6, tcode(code))
     assert "ваших предметов в нём нет" in last(out) and json.loads(redis.d[f"tclass_{code}"])["homeroom"] == HR
     # к классу без руководителя — станет им
@@ -2567,7 +2575,7 @@ async def test_app_only():
     assert app_keyboard(None, URL) == {"buttons": [[{"type": "link", "text": APP_BUTTON, "url": URL}]]}
     T, KID = 9881, 9882
     await say(ADMIN, f"/add_teacher {T}")
-    await say(T, "/teacher"); await press(T, "t_kind_subject"); await press(T, "t_subj_math"); await press(T, "t_subj_done")
+    await say(T, "/teacher"); await school_vk(T); await press(T, "t_kind_subject"); await press(T, "t_subj_math"); await press(T, "t_subj_done")
     await say(T, "Анна Петровна"); await press(T, "t_new_6"); await press(T, "t_name_6_6А")
     code = json.loads(redis.d[f"tclasses_{T}"])[0]
     await say(KID, "/start"); await say(KID, "Лиза"); await press(KID, "grade_6"); await say(KID, f"/join {code}")
@@ -2606,6 +2614,85 @@ async def test_app_only():
         settings.APP_ONLY = False
     out = await say(KID, "/start"); assert "Маячок теперь работает" not in last(out)                       # выключили — чат как раньше
     print("   Только приложение: чат отвечает кнопкой «Открыть Маячок», задания учителя на главной ученика: OK")
+
+
+async def test_schools():
+    """Несколько школ: учитель сам находит или добавляет школу, у класса — школа, программа — своей школы."""
+    from contextlib import asynccontextmanager
+    from app.webapp.api import ApiError, MiniAppAPI
+    from app.services.programs import programs as P, HOME_SCHOOL
+    @asynccontextmanager
+    async def session_factory():
+        yield db
+    A = MiniAppAPI(lambda session: UserHandler(api, session, redis), session_factory, "mayachok_bot")
+    async def fails(coro, status=400):
+        try: await coro; assert False, "ожидалась ошибка"
+        except ApiError as e: assert e.status == status, (e.status, e.message); return e
+    # КТП школы пилота по алгебре 7 класса — своя тема, отличная от примерной программы
+    P.add_school_program(HOME_SCHOOL, {"grades": {"7": {"math": {"quarters": [["Тема школы пилота"], ["Т2"], ["Т3"], ["Т4"]]}}}})
+    base_now = P.base["7"]["math"]["quarters"]
+    assert P.topics(7, "math", "zzz")[0] == base_now[0][0] and P.topics(7, "math")[0] == "Тема школы пилота"
+    N1, N2, KN, KH, TH = 9891, 9892, 9893, 9894, 9895
+    for t in (N1, N2, TH):
+        await say(ADMIN, f"/add_teacher {t}")
+    # учитель новой школы: школы нет → добавляет; администратору — сообщение
+    out = await say(N1, "/teacher"); assert "В какой школе вы работаете?" in last(out)
+    out = await say(N1, "Школа №2, п. Белоярский"); assert "ещё нет" in last(out) and ("➕ Добавить мою школу", "t_schnew") in btns(out)
+    n = len(api.sent); out = await press(N1, "t_schnew")
+    assert "✅ Школа добавлена: Школа №2, п. Белоярский" in last(out) and "Какие классы вы ведёте?" in last(out)
+    assert any("Новая школа в Маячке: Школа №2, п. Белоярский" in m["text"] and m["to"] == ADMIN for m in api.sent[n:])
+    sid = [k for k in json.loads(redis.d["schools"]) if k != HOME_SCHOOL][0]
+    await press(N1, "t_kind_subject"); await press(N1, "t_subj_math"); await press(N1, "t_subj_done"); await say(N1, "Нина Ивановна")
+    await press(N1, "t_new_7"); await press(N1, "t_name_7_7Б")
+    code_new = json.loads(redis.d[f"tclasses_{N1}"])[0]
+    assert json.loads(redis.d[f"tclass_{code_new}"])["school"] == sid
+    # коллега находит её по названию (номер школы должен совпасть, «Школа 3» не найдётся)
+    out = await say(N2, "/teacher"); out = await say(N2, "школа 3 Белоярский"); assert f"t_sch_{sid}" not in [p for _, p in btns(out)]
+    await press(N2, "t_school"); out = await say(N2, "2 белоярский")
+    assert "1. Школа №2, п. Белоярский" in last(out) and f"t_sch_{sid}" in [p for _, p in btns(out)]
+    out = await press(N2, f"t_sch_{sid}"); assert "✅ Школа: Школа №2, п. Белоярский" in last(out)
+    # учитель школы пилота — свой класс
+    await say(TH, "/teacher"); await school_vk(TH); await press(TH, "t_kind_subject"); await press(TH, "t_subj_math")
+    await press(TH, "t_subj_done"); await say(TH, "Мария Петровна"); await press(TH, "t_new_7"); await press(TH, "t_name_7_7А")
+    code_home = json.loads(redis.d[f"tclasses_{TH}"])[0]
+    assert json.loads(redis.d[f"tclass_{code_home}"])["school"] == HOME_SCHOOL
+    # ученики: программа — школы своего класса
+    h = UserHandler(api, db, redis)
+    for kid, name, code in ((KN, "Ваня", code_new), (KH, "Катя", code_home)):
+        await say(kid, "/start"); await say(kid, name); await press(kid, "grade_7"); await say(kid, f"/join {code}")
+    assert await h.student_school(KN) == sid and await h.student_school(KH) == HOME_SCHOOL
+    assert "Тема школы пилота" in await h.program_passed(KH, 7, "math")
+    assert "Тема школы пилота" not in await h.program_passed(KN, 7, "math")
+    st = await A.state(KH); now = [s["now"] for s in st["subjects"] if s["id"] == "math"][0]
+    assert set(now) <= {"Тема школы пилота", "Т2", "Т3", "Т4"}, now                       # приложение — тоже по КТП школы
+    st = await A.state(KN); assert not set([s["now"] for s in st["subjects"] if s["id"] == "math"][0]) & {"Т2", "Т3", "Т4"}
+    # приложение: поиск, выбор, добавление школы
+    T5, T6 = 9896, 9897
+    await A.teacher_request(T5); home = await A.teacher_home(T5); assert home["school"] is None
+    found = (await A.schools_search(T5, "белоярский №2"))["schools"]; assert [f["id"] for f in found] == [sid]
+    home = await A.teacher_school(T5, school_id=sid); assert home["school"] == {"id": sid, "title": "Школа №2, п. Белоярский"}
+    await fails(A.teacher_school(T5, school_id="nope"), 404)
+    await A.teacher_request(T6); await fails(A.teacher_school(T6, name="  "))
+    home = await A.teacher_school(T6, name="Лицей №1", place="г. Белоярский"); assert home["school"]["title"] == "Лицей №1, г. Белоярский"
+    await fails(A.schools_search(9999, "лицей"), 403)
+    # учитель школы пилота, который работал до этой версии, школу не выбирает
+    OLD = 9898; await say(ADMIN, f"/add_teacher {OLD}")
+    redis.d[f"tprofile_{OLD}"] = json.dumps({"kind": "subject", "subjects": ["math"], "name": "Старый Учитель"})
+    out = await say(OLD, "/teacher"); assert "Кабинет учителя" in last(out) and await h.teacher_school(OLD) == HOME_SCHOOL
+    # администратор: список, удалить пустую, объединить
+    out = await say(ADMIN, "/schools"); t = last(out)
+    assert "СОШ п. Верхнеказымский" in t and f"Школа №2, п. Белоярский — id {sid}: учителей 3, классов 1, учеников 1" in t, t
+    out = await say(N1, "/schools"); assert "только администратору" in last(out)
+    lyc = home["school"]["id"]
+    out = await say(ADMIN, f"/school_del {sid}"); assert "есть классы" in last(out)
+    out = await say(ADMIN, f"/school_del {lyc}"); assert "удалена" in last(out) and lyc not in json.loads(redis.d["schools"])
+    out = await say(T6, "/teacher"); assert "В какой школе вы работаете?" in last(out)            # выбирает заново
+    out = await say(ADMIN, f"/school_del {HOME_SCHOOL}"); assert "нельзя" in last(out)
+    out = await say(ADMIN, f"/school_merge {sid} {HOME_SCHOOL}"); assert "Перенесено классов: 1" in last(out)
+    assert json.loads(redis.d[f"tclass_{code_new}"])["school"] == HOME_SCHOOL and await h.teacher_school(N2) == HOME_SCHOOL
+    P.schools.pop(HOME_SCHOOL, None)
+    assert not WIDE, sorted({tuple(r) for r in WIDE})
+    print("   Школы: учитель сам находит или добавляет школу, программа — школы класса, /schools, объединение: OK")
 
 
 async def test_lighthouse():
@@ -3136,6 +3223,7 @@ asyncio.run(test_teacher())
 asyncio.run(test_family_and_class_extras())
 asyncio.run(test_roles_and_homeroom())
 asyncio.run(test_app_only())
+asyncio.run(test_schools())
 asyncio.run(test_lighthouse())
 asyncio.run(test_chest())
 asyncio.run(test_lightning())

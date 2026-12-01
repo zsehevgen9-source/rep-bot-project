@@ -84,7 +84,7 @@ class TeacherExtrasMixin:
         for sid in await self._my_subjects(data, uid):
             if sid not in [s for _, s in SUBJECTS[data["grade"]]]:
                 continue
-            topics = programs.current_topics(data["grade"], sid, today)
+            topics = programs.current_topics(data["grade"], sid, today, school=self.class_school(data))
             if topics:
                 out.append({"subject_id": sid, "subject": subject_title(data["grade"], sid), "topic": topics[0]})
         return out[:2]

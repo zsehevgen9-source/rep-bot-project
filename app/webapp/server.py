@@ -199,6 +199,9 @@ def create_app(api: MiniAppAPI, bot_token: str) -> web.Application:
     async def teacher_home(request: web.Request) -> web.Response:
         return _json(await api.teacher_home(user_id(request)))
 
+    async def schools_search(request: web.Request) -> web.Response:
+        return _json(await api.schools_search(user_id(request), request.query.get("q")))
+
     async def teacher_class(request: web.Request) -> web.Response:
         return _json(await api.teacher_class(user_id(request), request.query.get("code")))
 
@@ -266,6 +269,8 @@ def create_app(api: MiniAppAPI, bot_token: str) -> web.Application:
     app.router.add_post("/api/voice/listen", post(api.voice_listen, "audio"))
     app.router.add_post("/api/delete_me", post(api.delete_me))
     app.router.add_get("/api/teacher", teacher_home)
+    app.router.add_get("/api/schools", schools_search)
+    app.router.add_post("/api/teacher/school", post(api.teacher_school, "school_id", "name", "place"))
     app.router.add_post("/api/teacher/profile", post(api.teacher_profile, "kind", "subjects", "name", "homeroom"))
     app.router.add_post("/api/teacher/class/new", post(api.teacher_class_new, "grade", "name"))
     app.router.add_post("/api/teacher/class/link", post(api.teacher_class_link, "code"))

@@ -34,6 +34,7 @@ class TeacherAPIMixin:
         async with self._handler() as h:
             await self._teacher_or_403(h, uid)
             profile = await h._tprofile(uid)
+            school = await h.teacher_school(uid)
             classes = []
             for code in load_json(await h.redis.get_state(f"tclasses_{uid}"), []):
                 data = await h._tclass(code)
@@ -47,6 +48,7 @@ class TeacherAPIMixin:
                                 "assignments": len(mine)})
             classes.sort(key=lambda c: not c["homeroom"])     # свой класс — первым
             return {
+                "school": {"id": school, "title": await h.school_title(school)} if school else None,
                 "profile": {"kind": profile.get("kind"), "subjects": profile.get("subjects") or [],
                             "homeroom": bool(profile.get("homeroom")), "homeroom_ok": h._homeroom_ok(profile),
                             "name": profile.get("name") or "", "line": h._profile_line(profile) if profile.get("kind") else ""},
@@ -54,6 +56,29 @@ class TeacherAPIMixin:
                 "grades": h._teacher_grades(profile) if profile.get("kind") else list(range(1, 12)),
                 "classes": classes,
             }
+
+    # ---------- школа учителя: найти свою или добавить ----------
+
+    async def schools_search(self, uid: int, query: Any) -> Dict[str, Any]:
+        async with self._handler() as h:
+            await self._teacher_or_403(h, uid)
+            found = await h.find_schools(str(query or "")[:120])
+            return {"schools": [{"id": sid, "title": await h.school_title(sid)} for sid, _ in found]}
+
+    async def teacher_school(self, uid: int, school_id: Any = None, name: Any = None, place: Any = None) -> Dict[str, Any]:
+        """Учитель выбрал школу из найденных (school_id) или добавил свою (name, place)."""
+        from app.webapp.api import ApiError
+        async with self._handler() as h:
+            await self._teacher_or_403(h, uid)
+            if school_id:
+                if not await h.set_teacher_school(uid, str(school_id)):
+                    raise ApiError(404, "Такой школы нет", "no_school")
+            else:
+                name = " ".join(str(name or "").split())
+                if len(name) < 3:
+                    raise ApiError(400, "Напишите название школы")
+                await h.set_teacher_school(uid, await h.add_school(uid, name, str(place or "")))
+        return await self.teacher_home(uid)
 
     async def teacher_profile(self, uid: int, kind: Any, subjects: Any, name: Any, homeroom: Any = None) -> Dict[str, Any]:
         from app.webapp.api import ApiError
@@ -165,7 +190,8 @@ class TeacherAPIMixin:
                 "week": {"active": sum(1 for s in students if s["solved"]), "solved": sum(s["solved"] for s in students)},
                 "weak": [{"subject_id": sid, "subject": subject_title(data["grade"], sid), "topic": topic, "count": n}
                          for (sid, topic), n in sorted(weak.items(), key=lambda kv: -kv[1])[:10]],
-                "subjects": [{"id": sid, "title": title, "now": programs.current_topics(data["grade"], sid, today)[:4]}
+                "subjects": [{"id": sid, "title": title,
+                              "now": programs.current_topics(data["grade"], sid, today, school=h.class_school(data))[:4]}
                              for title, sid in SUBJECTS[data["grade"]] if sid in mine_subjects],
                 "assignments": assignments,
                 **(await self.class_extras(h, uid, data)),

@@ -91,7 +91,8 @@ class LessonMixin:
             key=lambda e: e.get("last_seen") or "", reverse=True,
         )
         # Сначала — темы, которые сейчас идут по программе, потом — недавние темы ученика
-        topics: List[str] = list(programs.current_topics(grade, subject_id, await self._local_date(uid)))
+        topics: List[str] = list(programs.current_topics(grade, subject_id, await self._local_date(uid),
+                                                         school=await self.student_school(uid)))
         for e in recent:
             if e["topic"] not in topics:
                 topics.append(e["topic"])

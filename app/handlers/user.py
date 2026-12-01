@@ -9,6 +9,7 @@ from app.handlers.tutor.common import *  # noqa: F401,F403
 from app.handlers.tutor.core import CoreMixin
 from app.handlers.tutor.privacy import PrivacyMixin
 from app.handlers.tutor.teacher import TeacherMixin
+from app.handlers.tutor.schools import SchoolMixin
 from app.handlers.tutor.lighthouse import LighthouseMixin
 from app.handlers.tutor.chest import ChestMixin
 from app.handlers.tutor.lightning import LightningMixin
@@ -35,7 +36,7 @@ from app.handlers.tutor.tutorial import KIDS_MAX_GRADE, TutorialMixin
 
 class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, DiagnosticMixin, DailyMixin, TutorialMixin,
                   RewardsMixin, VoiceAdminMixin, TimezoneMixin, ScheduleMixin, LessonMixin,
-                  ProgramMixin, HomeworkMixin, ParentMixin, FamilyMixin, DemoMixin, PrivacyMixin, TeacherMixin, TeacherExtrasMixin, LighthouseMixin, ChestMixin, LightningMixin, InterestsMixin, FlashcardsMixin, BaseHandler):
+                  ProgramMixin, HomeworkMixin, ParentMixin, FamilyMixin, DemoMixin, PrivacyMixin, SchoolMixin, TeacherMixin, TeacherExtrasMixin, LighthouseMixin, ChestMixin, LightningMixin, InterestsMixin, FlashcardsMixin, BaseHandler):
 
     # ---------- 📱 режим «только приложение»: чат MAX — для уведомлений, занятия — в мини-приложении ----------
 
@@ -229,6 +230,12 @@ class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, Diagnostic
                 return
             await self.ask_demo_student(message, command[len("/demo_student"):].strip())
             return
+        if command == "/schools":
+            await self.show_schools(message)
+            return
+        if command.startswith(("/school_del", "/school_merge")):
+            await self.school_admin_command(message, command)
+            return
         if command in ("/stats", "/demo", "/demo_report", "/demo_friday", "/demo_parent"):
             if not self._is_admin(uid):
                 await self.answer(message, "Эта команда доступна только администратору бота.")
@@ -281,6 +288,9 @@ class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, Diagnostic
         fc_subject = await self.redis.get_state(f"awaiting_fc_topic_{uid}")
         if fc_subject:
             await self.fc_make_deck(message, fc_subject, text)
+            return
+        if await self.redis.get_state(f"awaiting_tschool_{uid}") == "true":
+            await self.school_search(message, text)
             return
         if await self.redis.get_state(f"awaiting_tname_{uid}") == "true":
             await self.set_teacher_name(message, text)
@@ -880,6 +890,12 @@ class UserHandler(CoreMixin, MenuMixin, TasksMixin, SubjectTestMixin, Diagnostic
                 await self.toggle_teacher_subject(message, payload[len("t_subj_"):])
             elif payload == "t_rename":
                 await self.ask_teacher_name(message)
+            elif payload == "t_school":
+                await self.ask_teacher_school(message)
+            elif payload == "t_schnew":
+                await self.add_school_from_query(message)
+            elif payload.startswith("t_sch_"):
+                await self.choose_school(message, payload[len("t_sch_"):])
             elif payload == "t_prof":
                 await self.show_teacher_profile(message)
             elif payload == "t_add":

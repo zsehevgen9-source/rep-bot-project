@@ -28,7 +28,7 @@ from datetime import timedelta
 
 from app.handlers.tutor.common import *  # noqa: F401,F403
 from app.services import schedule as schedule_rules
-from app.services.programs import programs
+from app.services.programs import HOME_SCHOOL, programs
 
 CODE_CHARS = "".join(ch for ch in string.ascii_uppercase + string.digits if ch not in "0O1IL")
 MAX_ASSIGNMENTS = 100
@@ -139,8 +139,9 @@ class TeacherMixin:
         mine = profile.get("subjects") or []
         return [sid for sid in all_ids if sid in mine and (grade >= 5 or sid in PRIMARY_SUBJECT_TEACHERS)]
 
-    async def ask_teacher_kind(self, message: NormalizedMessage) -> None:
-        await self._quiet(message, "👩‍🏫 Добро пожаловать в кабинет учителя!\n\nКакие классы вы ведёте?",
+    async def ask_teacher_kind(self, message: NormalizedMessage, note: str = "") -> None:
+        await self._quiet(message, (f"{note}\n\n" if note else "") +
+                          "👩‍🏫 Добро пожаловать в кабинет учителя!\n\nКакие классы вы ведёте?",
                           keyboard=_kb([[_btn("🧸 Начальные классы", "t_kind_primary")],
                                         [_btn("📐 Учитель-предметник", "t_kind_subject")]]))
 
@@ -221,9 +222,12 @@ class TeacherMixin:
         rows = [[_btn("🔄 Начальные/предметник", "t_kind")]]
         if profile.get("kind") == "subject":
             rows.append([_btn("📐 Мои предметы", "t_subjects")])
-        rows += [[_btn("✏️ Имя для учеников", "t_rename")]] + await self.mode_rows(message.user_id, "teacher")
+        rows += [[_btn("✏️ Имя для учеников", "t_rename")], [_btn("🏫 Моя школа", "t_school")]]
+        rows += await self.mode_rows(message.user_id, "teacher")
         rows += [[_btn("🔄 Сменить роль", "role_switch")], [_back("t_menu")]]
-        await self._quiet(message, "👤 Профиль учителя\n\n" + self._profile_line(profile), keyboard=_kb(rows))
+        school = await self.school_title(await self.teacher_school(message.user_id))
+        await self._quiet(message, "👤 Профиль учителя\n\n" + self._profile_line(profile) +
+                          (f"\n🏫 {school}" if school else ""), keyboard=_kb(rows))
 
     # ---------- данные класса ----------
 
@@ -298,9 +302,12 @@ class TeacherMixin:
                               keyboard=_kb([[_btn("👩‍🏫 Я учитель", "role_teacher")]]))
             return
         await self._reset_modes(uid)
+        if not await self.teacher_school(uid):   # новый учитель: сначала школа (её программа — для его классов)
+            await self.ask_teacher_school(message, note=note)
+            return
         profile = await self._tprofile(uid)
         if not profile.get("kind"):
-            await self.ask_teacher_kind(message)
+            await self.ask_teacher_kind(message, note=note)
             return
         if not profile.get("name"):
             await self.ask_teacher_name(message)
@@ -437,7 +444,7 @@ class TeacherMixin:
         subjects = self._class_subjects(profile, grade)
         homeroom = uid if self._homeroom_ok(profile) and not await self._homeroom_code(uid) else None
         data = {"code": code, "owner": uid, "homeroom": homeroom, "teachers": {str(uid): subjects}, "grade": grade,
-                "name": name, "students": [], "assignments": [], "created": topic_progress.now().date().isoformat()}
+                "school": await self.teacher_school(uid) or HOME_SCHOOL, "name": name, "students": [], "assignments": [], "created": topic_progress.now().date().isoformat()}
         await self._save_tclass(data)
         classes = load_json(await self.redis.get_state(f"tclasses_{uid}"), []) + [code]
         await self.redis.set_state(f"tclasses_{uid}", json.dumps(classes))
@@ -632,7 +639,8 @@ class TeacherMixin:
         if not data or sid not in [s for _, s in SUBJECTS[data["grade"]]] or sid not in mine:
             await self.show_teacher_menu(message)
             return
-        topics = programs.current_topics(data["grade"], sid, await self._local_date(uid))[:4]
+        topics = programs.current_topics(data["grade"], sid, await self._local_date(uid),
+                                         school=self.class_school(data))[:4]
         await self.redis.set_state(f"awaiting_tasg_{uid}", json.dumps([code, sid, topics], ensure_ascii=False), ex=3600)
         # копия для кнопок с темами: нажатие кнопки сбрасывает режимы ожидания (awaiting_*)
         await self.redis.set_state(f"t_asgopts_{uid}", json.dumps([code, sid, topics], ensure_ascii=False), ex=3600)

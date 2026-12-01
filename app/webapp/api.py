@@ -109,6 +109,7 @@ class MiniAppAPI(AccountMixin, TeacherAPIMixin, ExtrasAPIMixin):
             return result
 
     async def _student(self, h, uid: int, grade: int, profile: Dict[str, Any]) -> Dict[str, Any]:
+        school = await h.student_school(uid)
         mode = rewards_rules.mode_for_grade(grade)
         rewards = load_json(profile.get("rewards"), {})
         points = rewards.get("points", 0)
@@ -131,7 +132,7 @@ class MiniAppAPI(AccountMixin, TeacherAPIMixin, ExtrasAPIMixin):
                 "weak": counts["weak"],
                 "level": LEVEL_NAMES[await h._subject_level(uid, sid)],
                 "textbook": await h._textbook(uid, sid),
-                "now": programs.current_topics(grade, sid, today)[:3],
+                "now": programs.current_topics(grade, sid, today, school=school)[:3],
                 "topics": [
                     {"topic": e["topic"], "status": e.get("status")}
                     for e in sorted(entries, key=lambda e: e.get("last_seen") or "", reverse=True)

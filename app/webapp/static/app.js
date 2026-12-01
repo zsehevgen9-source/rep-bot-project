@@ -1546,6 +1546,7 @@
     page(el("div", { class: "empty" }, "Открываю кабинет учителя…"));
     let t;
     try { t = await api("/api/teacher"); } catch (e) { page(el("div", { class: "empty" }, e.message)); return; }
+    if (!t.school) return schoolSetup(t);
     if (!t.profile.kind || !t.profile.name) return teacherSetup(t);
     const title = (id) => (t.subject_options.find((o) => o.id === id) || {}).title;
     const what = t.profile.kind === "primary" ? ["Начальные классы", "классный руководитель"]
@@ -1585,6 +1586,44 @@
     );
   }
 
+  // 🏫 Школа учителя: найти свою по названию или добавить — код школы не нужен
+  function schoolSetup(t) {
+    setBack(t.school ? () => { setBack(null); renderTeacher(); } : null);
+    let found = null, query = "";
+    const input = el("input", { class: "input big", placeholder: "Например: Школа №2, п. Белоярский", maxlength: "120" });
+    const results = el("div", { class: "section" });
+    const choose = async (body) => {
+      try { await api("/api/teacher/school", body); } catch (e) { return toast(e.message, 3500); }
+      setBack(null); toast("Школа сохранена ✅"); renderTeacher();
+    };
+    const drawResults = () => {
+      if (found === null) return results.replaceChildren();
+      const [name, ...rest] = query.split(",");
+      results.replaceChildren(
+        found.length ? el("div", { class: "label-s" }, "Выберите свою школу") : el("p", { class: "muted" }, `Школы «${query}» в Маячке ещё нет.`),
+        found.length ? el("div", { class: "list", style: "margin-top:8px" }, found.map((f) => el("button", { class: "item", onclick: () => choose({ school_id: f.id }) },
+          el("div", { class: "ico", style: tint("#0f766e") }, "🏫"),
+          el("div", { class: "body" }, el("div", { class: "title" }, f.title)), el("span", { class: "go" }, "›")))) : null,
+        el("button", { class: "btn secondary", style: "margin-top:12px", onclick: () => choose({ name: name.trim(), place: rest.join(",").trim() }) },
+          found.length ? "➕ Моей школы нет — добавить" : "➕ Добавить мою школу"));
+    };
+    const search = async () => {
+      query = input.value.trim();
+      if (query.length < 2) return toast("Напишите название школы");
+      try { found = (await api(`/api/schools?q=${encodeURIComponent(query)}`)).schools; } catch (e) { return toast(e.message); }
+      drawResults();
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+    page(
+      modeSwitch(S.data),
+      el("div", { class: "section-head", style: "margin-top:4px" }, el("h2", { style: "font-size:24px" }, "🏫 Ваша школа")),
+      el("p", { class: "muted", style: "margin:0 4px 10px" }, "Напишите название и населённый пункт. Если школы ещё нет в Маячке — добавите её сами, коллеги потом найдут."),
+      input,
+      el("div", { class: "section" }, el("button", { class: "btn", onclick: search }, "🔍 Найти")),
+      results);
+    drawResults();
+  }
+
   function teacherSetup(t) {
     const st = { kind: t.profile.kind, subjects: t.profile.subjects.slice(), name: t.profile.name, homeroom: !!t.profile.homeroom };
     setBack(t.profile.kind && t.profile.name ? () => { setBack(null); renderTeacher(); } : hasBoth(S.data) ? () => setMode("parent") : null);
@@ -1594,6 +1633,9 @@
       page(
         modeSwitch(S.data),
         el("div", { class: "section-head", style: "margin-top:4px" }, el("h2", { style: "font-size:24px" }, "👩‍🏫 Профиль учителя")),
+        t.school ? el("div", { class: "card toggle-row", style: "margin-bottom:12px" },
+          el("div", { class: "body" }, el("div", { class: "meta" }, "Школа"), el("div", { class: "title" }, t.school.title)),
+          el("button", { class: "btn small secondary", onclick: () => schoolSetup(t) }, "Сменить")) : null,
         el("div", { class: "label-s" }, "Какие классы вы ведёте?"),
         el("div", { class: "btn-row" },
           el("button", { class: "btn" + (st.kind === "primary" ? "" : " secondary"), onclick: () => { st.kind = "primary"; draw(); } }, "🧸 Начальные"),
@@ -2201,7 +2243,9 @@
       if (path === "/api/class/join") { this.cfg.tclass = { name: "5А", teachers: ["Анна Петровна"] }; return this.cfg; }
       if (path === "/api/class/leave") { this.cfg.tclass = null; return this.cfg; }
       if (path === "/api/delete_me") { this.role = "new"; return { ok: true }; }
-      if (path === "/api/teacher") return { profile: { kind: "subject", subjects: ["math"], homeroom: true, homeroom_ok: true, name: "Анна Петровна" }, subject_options: [{ id: "math", title: "Математика" }, { id: "phys", title: "Физика" }],
+      if (path.startsWith("/api/schools")) return { schools: decodeURIComponent(path).toLowerCase().includes("верхн") ? [{ id: "vk", title: "СОШ п. Верхнеказымский" }] : [] };
+      if (path === "/api/teacher/school") { this.school = body.school_id ? { id: "vk", title: "СОШ п. Верхнеказымский" } : { id: "new1", title: [body.name, body.place].filter(Boolean).join(", ") }; return {}; }
+      if (path === "/api/teacher") return { school: new URLSearchParams(location.search).get("noschool") && !this.school ? null : (this.school || { id: "vk", title: "СОШ п. Верхнеказымский" }), profile: { kind: "subject", subjects: ["math"], homeroom: true, homeroom_ok: true, name: "Анна Петровна" }, subject_options: [{ id: "math", title: "Математика" }, { id: "phys", title: "Физика" }],
         grades: [5, 6, 7, 8, 9, 10, 11], classes: [{ code: "K7M2QX", name: "5А", grade: 5, students: 24, owner: true, homeroom: true, subjects: "Математика", assignments: 3 }, { code: "P9W4TR", name: "6Б", grade: 6, students: 22, owner: false, homeroom: false, subjects: "Математика", assignments: 1 }] };
       if (path.startsWith("/api/teacher/class?")) return { code: "K7M2QX", tcode: "K7M2QX-R4T8WZ", name: "5А", grade: 5, owner: true, homeroom: true, teachers: [{ name: "Анна Петровна", what: "Математика", homeroom: true }, { id: 12, name: "Олег Сергеевич", what: "Физкультура", homeroom: false }],
         parents: [{ id: 2, name: "Даня", parents: 1 }, { id: 3, name: "Ира", parents: 2 }, { id: 1, name: "Маша", parents: 1 }, { id: 4, name: "Тимур", parents: 0 }],

@@ -33,28 +33,30 @@ class ProgramMixin:
         return daily_rules.local_now(topic_progress.now(), profile.get("tz_offset")).date()
 
     async def program_topic_now(self, uid: int, grade: int, subject_id: str) -> Optional[str]:
-        topics = programs.current_topics(grade, subject_id, await self._local_date(uid))
+        topics = programs.current_topics(grade, subject_id, await self._local_date(uid),
+                                         school=await self.student_school(uid))
         return topics[0] if topics else None
 
     async def program_passed(self, uid: int, grade: int, subject_id: str) -> List[str]:
-        return programs.passed_topics(grade, subject_id, await self._local_date(uid))
+        return programs.passed_topics(grade, subject_id, await self._local_date(uid), school=await self.student_school(uid))
 
     async def show_program(self, message: NormalizedMessage, grade: int, subject_id: str) -> None:
         uid = message.user_id
-        quarters = programs.quarters(grade, subject_id)
+        sch = await self.student_school(uid)
+        quarters = programs.quarters(grade, subject_id, sch)
         if not quarters:
             await self.ask_topic(message, subject_id, grade)
             return
         title = subject_title(grade, subject_id)
         today = await self._local_date(uid)
-        current = programs.position(grade, subject_id, today)[1]
+        current = programs.position(grade, subject_id, today, sch)[1]
         progress = await self._load_progress(uid)
-        school = programs.is_school(grade, subject_id)
+        school = programs.is_school(grade, subject_id, sch)
         lines = [f"📚 {'Рабочая программа школы' if school else 'Программа'} · {title} · {grade} класс", ""]
         index = 0
         # Программа школы — поурочная и длинная: целиком показываем только текущую четверть
         long = sum(len(q) for q in quarters) > 40
-        current_q = programs.position(grade, subject_id, today)[0]
+        current_q = programs.position(grade, subject_id, today, sch)[0]
         for q, topics in enumerate(quarters):
             if long and q != current_q:
                 lines.append(f"{QUARTER_NAMES[q]}: {len(topics)} тем" + (" — пройдено" if q < current_q else ""))
@@ -84,7 +86,7 @@ class ProgramMixin:
 
     async def show_textbooks(self, message: NormalizedMessage, grade: int, subject_id: str) -> None:
         uid = message.user_id
-        authors = programs.authors_for(grade, subject_id)
+        authors = programs.authors_for(grade, subject_id, await self.student_school(uid))
         title = subject_title(grade, subject_id)
         current = await self._textbook(uid, subject_id)
         rows = [[_btn(("✅ " if a == current else "") + author_label(a), f"tb_set_{subject_id}_{i}")]
@@ -110,7 +112,7 @@ class ProgramMixin:
             return
         if payload.startswith("tb_set_"):
             subject_id, index = payload[len("tb_set_"):].rsplit("_", 1)
-            authors = programs.authors_for(grade or 0, subject_id)
+            authors = programs.authors_for(grade or 0, subject_id, await self.student_school(uid))
             if not index.isdigit() or int(index) >= len(authors):
                 # кнопка от другого класса — показываем список заново (или предмет, если программы нет)
                 if authors:
@@ -143,7 +145,7 @@ class ProgramMixin:
             return
         name = " ".join(text.split())[:60]
         # Если написали фамилию из списка — берём полное название («Моро» → «Моро (Школа России)»)
-        for author in programs.authors_for(grade, subject_id):
+        for author in programs.authors_for(grade, subject_id, await self.student_school(uid)):
             if name and name.lower() in author.lower():
                 name = author
                 break
