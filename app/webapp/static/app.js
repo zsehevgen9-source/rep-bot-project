@@ -1860,7 +1860,8 @@
           el("div", { class: "ico", style: tint("#0f766e") }, g.grade),
           el("div", { class: "body" }, el("div", { class: "title" }, `${g.grade} класс: ${g.lessons} уроков` + (g.dated ? ", даты есть" : ", без дат")),
             el("div", { class: "meta" }, `Первые: ${g.first.join("; ")}`),
-            g.now ? el("div", { class: "meta" }, `Сейчас по ${g.dated ? "датам" : "четвертям"}: «${g.now}»`) : null)))),
+            g.now ? el("div", { class: "meta" }, `Сейчас по ${g.dated ? "датам" : "четвертям"}: «${g.now}»`) : null,
+            (g.gaps || []).length ? el("div", { class: "meta" }, `⚠️ Не нашёл уроки №: ${g.gaps.slice(0, 10).join(", ")}${g.gaps.length > 10 ? ` и ещё ${g.gaps.length - 10}` : ""}. Проверьте файл`) : null)))),
         pre.grades.some((g) => !g.dated) ? el("p", { class: "muted", style: "margin:10px 4px 0;font-size:14px" }, "Дат в файле нет — темы разложу по четвертям. Точнее будет, если потом отметите «📍 Сейчас проходим тему».") : null,
         el("div", { class: "btn-row" }, el("button", { class: "btn secondary", onclick: () => close() }, "Отмена"),
           el("button", { class: "btn", onclick: async () => {

@@ -52,6 +52,10 @@ class KtpMixin:
         sections = await asyncio.get_running_loop().run_in_executor(None, ktp_rules.parse_ktp, raw, filename)
         grade = data["grade"]
         by_grade = {s["grade"]: s for s in sections if s["grade"]}
+        found_grades = [s["grade"] for s in sections]
+        if found_grades.count(grade) > 1 or (not by_grade and len(sections) > 1):
+            raise ktp_rules.KtpError(f"В файле несколько таблиц уроков для {grade} класса или без подписи класса. "
+                                     "Оставьте одну и загрузите файл ещё раз.")
         if grade in by_grade:
             chosen = {grade: by_grade[grade]}
         elif not by_grade and len(sections) == 1:
@@ -63,7 +67,7 @@ class KtpMixin:
         # тот же файл подходит и другим классам учителя по этому предмету (например, КТП 1–4 классов)
         for code in load_json(await self.redis.get_state(f"tclasses_{uid}"), []):
             other = await self._tclass(code)
-            if other and other["grade"] in by_grade and sid in (other["teachers"].get(str(uid)) or []):
+            if other and found_grades.count(other["grade"]) == 1 and sid in (other["teachers"].get(str(uid)) or []):
                 chosen.setdefault(other["grade"], by_grade[other["grade"]])
         today = await self._local_date(uid)
         grades = []
@@ -72,7 +76,7 @@ class KtpMixin:
             now = programs.current_topics(g, sid, today, school=program)
             grades.append({"grade": g, "lessons": len(section["lessons"]),
                            "dated": bool(program["dates"]), "first": [l["topic"] for l in section["lessons"][:3]],
-                           "now": now[0] if now else None})
+                           "now": now[0] if now else None, "gaps": section["gaps"]})
         await self.redis.set_state(f"ktp_pending_{uid}", json.dumps({
             "sid": sid, "file": (filename or "КТП")[-60:],
             "programs": {str(g): ktp_rules.to_program(s["lessons"]) for g, s in chosen.items()},

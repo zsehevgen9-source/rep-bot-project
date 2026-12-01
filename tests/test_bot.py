@@ -2765,6 +2765,41 @@ async def test_ktp():
     for bad in (b"hello world" * 20, b"PK\x03\x04 broken" * 20):
         try: parse_ktp(bad, "a.docx"); assert False
         except KtpError: pass
+    # даты, номера, порядок столбцов
+    from unittest.mock import patch
+    from app.services import ktp as K
+    for text, want in (("01.09. 2026", "09-01"), ("1.9.26 г.", "09-01"), ("01 сентября 2026 г.", "09-01"), ("12 мая", "05-12"),
+                       ("3 марта", "03-03"), ("32.01", None), ("5 часов", None), ("1 мастерская", None), ("", None)):
+        assert K._parse_date(text) == want, text
+    head = ("row", ["№", "Тема урока", "Часы", "Дата"])
+    row = lambda n, t="Тема", d="": ("row", [str(n), f"{t} {n}", "1", d])
+    sec = K.lesson_sections(iter([("row", ["№", "Дата", "Тема урока"])] + [("row", [f"{i})", f"0{i}.09", f"Т{i}"]) for i in (1, 2, 3)]))
+    assert sec[0]["lessons"][2] == {"topic": "Т3", "date": "09-03"}
+    assert K._lesson(["1", "01.09.2026", "Тема"]) is None and K._lesson(["1", "8 марта", "1"])[1] == "8 марта"
+    # пропущенные номера; четверти соединяются, варианты одного класса и разные классы — нет
+    assert K.lesson_sections(iter([head] + [row(i) for i in (1, 2, 4, 7)]))[0]["gaps"] == [3, 5, 6]
+    q = lambda month: [row(i, d=f"0{i}.{month}") for i in (1, 2, 3)]
+    assert [len(s["lessons"]) for s in K.lesson_sections(iter([head] + q("09") + q("11") + q("01")))] == [9]
+    assert len(K.lesson_sections(iter([head] + q("09") + q("09")))) == 2
+    bare = [row(i) for i in (1, 2, 3)]
+    assert len(K.lesson_sections(iter([head] + bare + bare))) == 2
+    assert [len(s["lessons"]) for s in K.lesson_sections(iter([head] + bare + [("row", ["2 четверть", "", "", ""])] + bare))] == [6]
+    sec = K.lesson_sections(iter([("text", "5 КЛАСС"), head] + q("09") + [("text", "6 КЛАСС")] + q("11")))
+    assert [s["grade"] for s in sec] == [5, 6]
+    # PDF: повторённая шапка и строки, разорванные между страницами
+    sub = ("row", ["", "", "Всего", ""])
+    rows = lambda *pages: [v for k, v in K.join_pages(pages) if k == "row"]
+    out = rows(([head, sub, row(1), ("row", ["2", "Задачи", "1", "02.09."])], True), ([head, sub, ("row", ["", "на проценты", "", "2026"]), row(3)], False))
+    assert out == [head[1], sub[1], row(1)[1], ["2", "Задачи на проценты", "1", "02.09. 2026"], row(3)[1]], out
+    first, big, low = ("row", ["", "Задачи", "", ""]), ("row", ["", "Раздел", "", ""]), ("row", ["", "на проценты", "", ""])
+    # номер урока — во второй половине
+    assert rows(([head, row(1), first], True), ([("row", ["2", "на проценты", "1", ""])], False))[-1] == ["2", "Задачи на проценты", "1", ""]
+    assert rows(([head, row(1)], False), ([low], False))[-1][1] == "Тема 1 на проценты"       # граница закрыта, но текст с маленькой буквы
+    assert len(rows(([head, row(1)], False), ([big], False))) == 3                             # с заглавной — новая строка
+    assert len(rows(([head, row(1)], True), ([row(2)], False))) == 3
+    assert len(rows(([head, row(1)], True), ([("row", ["2 четверть", "", "", ""])], False))) == 3
+    with patch.object(K, "_pdf_pages", lambda data: iter([([head] + bare, False)])):
+        assert len(parse_ktp(b"%PDF-", "a.pdf")[0]["lessons"]) == 3
     # учитель алгебры 7А и 7Б; в 7Б алгебру ведёт другой учитель
     T, T2, K1, K2 = 9901, 9902, 9903, 9904
     for t in (T, T2):
@@ -2804,6 +2839,12 @@ async def test_ktp():
     e = await fails(A.ktp_parse(T, cA, "math", _b64.b64encode(make_docx(5, dated)).decode(), "a.docx"))
     assert "5" in e.message and "7 класс" in e.message
     e = await fails(A.ktp_parse(T, cA, "math", _b64.b64encode(b"x" * 500).decode(), "a.txt")); assert e.code == "ktp"
+    # две таблицы одного класса — не выбираем молча; пропуски номеров видны на проверке
+    for events in ([("text", "7 КЛАСС"), head] + bare + bare, [head] + bare + bare):
+        with patch.object(K, "_docx_events", lambda data: iter(events)):
+            e = await fails(A.ktp_parse(T, cA, "math", f64, "a.docx")); assert "несколько таблиц" in e.message, e.message
+    with patch.object(K, "_docx_events", lambda data: iter([head] + bare + [row(5)])):
+        assert (await A.ktp_parse(T, cA, "math", f64, "a.docx"))["grades"][0]["gaps"] == [4]
     # вернуть программу школы
     r = await A.ktp_reset(T, cA, "math"); assert r["label"].startswith("примерная")
     assert "Урок КТП 1" not in await h.program_passed(K1, 7, "math")
