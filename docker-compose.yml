@@ -70,8 +70,14 @@ services:
     command:
       - |
         while true; do
-          pg_dump -h db -U "$$POSTGRES_USER" "$$POSTGRES_DB" > "/backups/bot_$$(date +%F).sql" && echo "Копия базы сохранена"
-          find /backups -name 'bot_*.sql' -mtime +14 -delete
+          f="/backups/bot_$$(date +%F).sql"
+          # Прошлый файл заменяется, только если новая копия дописана до конца; старые удаляются только после удачной
+          if pg_dump -h db -U "$$POSTGRES_USER" -f /backups/postgres_new.tmp "$$POSTGRES_DB" && tail -n 10 /backups/postgres_new.tmp | grep -q '^-- PostgreSQL database dump complete' && mv /backups/postgres_new.tmp "$$f"; then
+            echo "Копия базы сохранена: $$f"
+            find /backups -name 'bot_*.sql' -mtime +14 -delete
+          else
+            echo "ОШИБКА: копия базы не сохранена"
+          fi
           sleep 86400
         done
     restart: unless-stopped
