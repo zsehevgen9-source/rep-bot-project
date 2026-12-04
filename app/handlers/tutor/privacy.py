@@ -147,13 +147,17 @@ class PrivacyMixin:
                           keyboard=_kb([[_btn("✅ Да, сменить роль", "role_switch_yes")],
                                         [_back(back)]]))
 
+    async def _unmark_teacher(self, uid: int) -> None:
+        """Снять отметку «учитель» (кроме TEACHER_IDS из .env) и запрос на кабинет."""
+        teachers = [t for t in load_json(await self.redis.get_state("teachers"), []) if t != uid]
+        await self.redis.set_state("teachers", json.dumps(teachers))
+        await self.redis.delete_state(f"teacher_req_{uid}")
+
     async def switch_role(self, uid: int) -> None:
         """Убираем роль (данные класса сохраняются), чтобы человек выбрал её заново. Если человек и учитель,
         и родитель — убираем только учителя: дети остаются подключены."""
         both = {"teacher", "parent"} <= set(await self.roles_of(uid))
-        teachers = [t for t in load_json(await self.redis.get_state("teachers"), []) if t != uid]
-        await self.redis.set_state("teachers", json.dumps(teachers))
-        await self.redis.delete_state(f"teacher_req_{uid}")
+        await self._unmark_teacher(uid)
         if both:
             await self.redis.delete_state(f"mode_{uid}")
             await self._reset_modes(uid)

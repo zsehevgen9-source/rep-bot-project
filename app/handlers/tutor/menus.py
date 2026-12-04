@@ -296,6 +296,7 @@ class MenuMixin:
         uid = message.user_id
         await self.forget_family(uid)   # родители и дети больше не видят друг друга
         await self.forget_classes(uid)  # ученик выходит из класса, учитель — удаляет свои классы
+        await self._unmark_teacher(uid)   # иначе после /start снова откроется кабинет учителя, а не выбор роли
         await self.profiles.delete(uid)
         for prefix in USER_KEY_PREFIXES + ["renaming"]:
             await self.redis.delete_state(f"{prefix}_{uid}")

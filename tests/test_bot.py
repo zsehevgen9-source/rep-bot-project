@@ -2106,6 +2106,10 @@ async def test_consent():
         out = await say(TF, f"/del_teacher {TF}"); assert "только администратору" in last(out)
         out = await say(ADMIN, f"/del_teacher {TF}"); assert "закрыт" in last(out)
         out = await say(TF, "/teacher"); assert ("👩‍🏫 Я учитель", "role_teacher") in btns(out)
+        # «Удалить мои данные» снимает и роль учителя: после /start снова выбор «Кто ты?»
+        TD = 9706
+        await say(TD, "/start"); await press(TD, "role_teacher"); await press(TD, "delete_me_yes")
+        out = await say(TD, "/start"); assert ("🎒 Я ученик", "role_student") in btns(out), btns(out)
         # учитель с подтверждением (TEACHER_APPROVAL=true): запрос администратору одной кнопкой
         settings.TEACHER_APPROVAL = True
         TQ = 9704
