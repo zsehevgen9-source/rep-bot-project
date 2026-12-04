@@ -168,6 +168,7 @@ mod('app.services.ai_client', ai_client=FakeAI())
 
 from app.services.programs import programs as _programs
 _programs.data_dir, _programs.loaded = os.path.join(tmp, "programs"), False
+from app.services.cards import available as cards_available   # нет шрифта DejaVu (Windows) — картинки не проверяем
 from app.handlers.user import UserHandler, SUBJECTS
 from app.schemas.payloads import NormalizedMessage
 from app.services.task_bank import task_bank
@@ -2892,7 +2893,7 @@ async def test_lighthouse():
     out = await press(S, "lh"); assert "🗼 Мой маяк" in last(out) and "рекорд" in last(out) or "построим маяк" in last(out)
     settings.IMAGE_CARDS = True
     try:
-        out = await press(S, "lh"); assert out[-1]["attachments"] and "Мой маяк" in last(out)
+        out = await press(S, "lh"); assert (out[-1]["attachments"] or not cards_available()) and "Мой маяк" in last(out)
     finally:
         settings.IMAGE_CARDS = False
     out = await say(S, "/mayak"); assert "Мой маяк" in last(out)
@@ -2942,7 +2943,7 @@ async def test_chest():
     settings.IMAGE_CARDS = True
     try:
         redis.d.pop(f"chest_day_{S}")
-        out = await press(S, "chest"); assert out[-1]["attachments"]
+        out = await press(S, "chest"); assert out[-1]["attachments"] or not cards_available()
     finally:
         settings.IMAGE_CARDS = False
     out = await say(S, "/album"); assert "Альбом наклеек" in last(out)
@@ -2997,7 +2998,7 @@ async def test_lightning():
         settings.IMAGE_CARDS = True
         try:
             out = await press(S, "zap_go_math"); out = await press(S, "zap_stop")
-            assert out[-1]["attachments"] and "Игра остановлена" in last(out)
+            assert (out[-1]["attachments"] or not cards_available()) and "Игра остановлена" in last(out)
         finally:
             settings.IMAGE_CARDS = False
         out = await press(S, "zap"); assert "🔢 Счёт: 5" in last(out)
