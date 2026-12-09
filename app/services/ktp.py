@@ -12,6 +12,8 @@ from datetime import date, timedelta
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 from xml.etree import ElementTree
 
+from app.services.documents import check_unzipped
+
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 GRADE_RE = re.compile(r"(?<!\d)(1[01]|[1-9])\s*[-–]?\s*(?:й\s*)?КЛАСС", re.IGNORECASE)
@@ -37,6 +39,7 @@ Event = Tuple[str, Any]       # ("text", "строка") | ("row", ["ячейк�
 
 def _docx_events(data: bytes) -> Iterator[Event]:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        check_unzipped(z, "word/document.xml")
         root = ElementTree.fromstring(z.read("word/document.xml"))
     body = root.find(f"{_W}body")
     for block in (body if body is not None else []):
@@ -53,6 +56,7 @@ def _docx_events(data: bytes) -> Iterator[Event]:
 
 def _xlsx_events(data: bytes) -> Iterator[Event]:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        check_unzipped(z, *[n for n in z.namelist() if re.match(r"xl/(sharedStrings|worksheets/sheet\d+)\.xml$", n)])
         shared = []
         if "xl/sharedStrings.xml" in z.namelist():
             for si in ElementTree.fromstring(z.read("xl/sharedStrings.xml")).iter(f"{_S}si"):

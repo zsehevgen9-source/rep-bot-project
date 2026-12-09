@@ -1,5 +1,13 @@
+# Журналы каждого контейнера — не больше 5 файлов по 10 МБ, иначе за месяцы займут весь диск
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   bot:
+    logging: *logging
     build:
       context: .
       dockerfile: Dockerfile
@@ -23,6 +31,7 @@ services:
     restart: unless-stopped
 
   db:
+    logging: *logging
     image: postgres:15-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-user}
@@ -40,6 +49,7 @@ services:
     restart: unless-stopped
 
   redis:
+    logging: *logging
     image: redis:7-alpine
     # Сохранение на диск: незаконченная диагностика и состояние переживут перезапуск
     command: ["redis-server", "--appendonly", "yes"]
@@ -55,6 +65,7 @@ services:
     restart: unless-stopped
 
   db-backup:
+    logging: *logging
     # Раз в сутки сохраняет копию базы в папку backups (хранит 14 последних)
     image: postgres:15-alpine
     depends_on:
@@ -83,6 +94,7 @@ services:
     restart: unless-stopped
 
   redis-backup:
+    logging: *logging
     # Раз в сутки сохраняет копию Redis (классы, школы, КТП) в папку backups: 14 файлов по кругу
     image: redis:7-alpine
     depends_on:
@@ -106,6 +118,7 @@ services:
     restart: unless-stopped
 
   caddy:
+    logging: *logging
     # HTTPS для мини-приложения на сервере (включается строкой COMPOSE_PROFILES=https в .env — см. docs/SERVER.md)
     image: caddy:2-alpine
     profiles: ["https"]

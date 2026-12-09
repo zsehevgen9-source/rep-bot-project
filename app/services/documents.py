@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 MAX_TEXT = 20_000
+MAX_XML = 30 * 1024 * 1024   # распакованный XML документа: больше — «zip-бомба», занявшая бы всю память
 logger = logging.getLogger(__name__)
 
 
@@ -28,9 +29,15 @@ def image_mime(data: bytes) -> Optional[str]:
     return None
 
 
+def check_unzipped(z: zipfile.ZipFile, *names: str) -> None:
+    if sum(z.getinfo(n).file_size for n in names) > MAX_XML:
+        raise zipfile.BadZipFile("файл после распаковки слишком большой")
+
+
 def docx_text(data: bytes) -> str:
     """Текст документа Word: абзацы — строками, ячейки таблиц — через « | »."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        check_unzipped(z, "word/document.xml")
         root = ElementTree.fromstring(z.read("word/document.xml"))
     lines = []
     body = root.find(f"{_W}body")
@@ -47,6 +54,7 @@ def docx_text(data: bytes) -> str:
 def xlsx_text(data: bytes) -> str:
     """Текст первого листа Excel: строка таблицы — строка текста, ячейки через « | »."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        check_unzipped(z, *[n for n in z.namelist() if re.match(r"xl/(sharedStrings|worksheets/sheet\d+)\.xml$", n)])
         shared = []
         if "xl/sharedStrings.xml" in z.namelist():
             for si in ElementTree.fromstring(z.read("xl/sharedStrings.xml")).iter(f"{_S}si"):

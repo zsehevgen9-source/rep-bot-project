@@ -1708,6 +1708,12 @@ def test_documents():
     assert document_text(x.getvalue(), "r.xlsx").startswith("Пн")
     assert document_text("Пн: математика".encode("cp1251"), "r.txt") == "Пн: математика"
     assert document_text(b"%PDF-1.4", "r.pdf") is None and image_mime(b"%PDF-1.4") == "application/pdf"
+    bomb = io.BytesIO()                                   # «zip-бомба»: 9 КБ, внутри 31 МБ — отказ, а не вся память
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as z: z.writestr("word/document.xml", b"<" * (31 << 20))
+    assert document_text(bomb.getvalue(), "b.docx") is None
+    from app.services.ktp import parse_ktp as _pk, KtpError as _KE
+    try: _pk(bomb.getvalue(), "b.docx"); assert False
+    except _KE as e: assert "Не получилось открыть файл" in str(e)
     assert image_mime(b"\x89PNG\r\n\x1a\n...") == "image/png" and image_mime(b"GIF89a") is None
     upd = {"update_type": "message_created", "message": {"sender": {"user_id": 7}, "recipient": {"chat_id": 9},
            "body": {"mid": "x", "attachments": [{"type": "image", "payload": {"url": "https://i.jpg"}}]}}}
