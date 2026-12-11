@@ -2138,6 +2138,7 @@
       const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
       if (!S.talkBusy) talkRequest("/api/voice/listen", { audio: data }, { me: true, text: "🎤 голосовое" });
     };
+    stopVoice();
     recorder.start();
     button.classList.add("rec"); button.textContent = "■";
     toggleMic.limit = setTimeout(() => recorder && recorder.stop(), 28000);   // SpeechKit распознаёт до 30 секунд
@@ -2150,6 +2151,7 @@
   }
 
   async function talkRequest(path, body, echo) {
+    stopVoice();   // ответил — Маячок замолкает
     if (echo) S.talk.push(echo);
     S.talkBusy = true;
     drawTalk(true);
