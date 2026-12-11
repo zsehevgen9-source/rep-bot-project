@@ -7,6 +7,7 @@ import re
 import time
 
 from app.services.flashcards import parse_flashcards
+from app.services.math_text import tidy_math
 from app.core.config import settings
 from app.services.task_utils import PRAISE, needs_picture, normalize_answer, parse_options
 from app.services import voice as voice_tools
@@ -437,6 +438,7 @@ class AIClient:
         text = text.replace("\\\\", "\n")
         text = re.sub(r'\\begin\{.*?\}', '', text)
         text = re.sub(r'\\end\{.*?\}', '', text)
+        text = tidy_math(text)               # \frac{3}{4} → 3/4, \sqrt{16} → √16: формулы как в тетради
         text = text.replace("\\", "")
         return text.strip()
 

@@ -1290,6 +1290,7 @@ def test_ai_task_parsing():
     ai = importlib.import_module("app.services.ai_client")
     assert isinstance(ai.ai_client, ai.AIClient)          # бот импортирует готовый экземпляр ai_client
     client = ai.AIClient()
+    assert client._clean_text("$\\frac{3,6}{0,4}$ - 2,5") == "3,6/0,4 - 2,5"   # ИИ прислал LaTeX — ребёнок видит дробь
     async def run(raw, opts):
         async def fake(*a, **k): return raw
         client._request = fake
@@ -1766,7 +1767,35 @@ def test_task_cache():
     assert len(asyncio.run(bank.take(1, 5, "math", "question", 10))) == 2                 # уже виденные не даём
     assert len(asyncio.run(bank.take(2, 5, "math", "question", 10))) == 6                 # другому ученику — все
     assert asyncio.run(bank.take(1, 5, "math", "task", 5)) == []
+    old = {"q": "Найдите значение выражения: frac{3,6}{0,4} - 2,5.", "options": ["6,5", "9,5"], "answer": "6,5", "topic": "Дроби"}
+    asyncio.run(bank.add(6, "math", [old], "question", 2))
+    got = asyncio.run(bank.take(3, 6, "math", "question", 1))[0]
+    assert got["q"] == "Найдите значение выражения: 3,6/0,4 - 2,5." and got["answer"] in got["options"], got
+    assert got["id"] == bank.id_of(old["q"])                     # «уже видел» по-прежнему работает
     print("   Банк заданий: без повторов, по темам, вперемешку, ученик не видит одно и то же дважды: OK")
+
+
+def test_math_text():
+    """Формулы как в тетради: ребёнок не должен видеть «frac{3,6}{0,4}»."""
+    from app.services.math_text import tidy_math, tidy_item
+    cases = {
+        "Найдите значение выражения: \\frac{3,6}{0,4} - 2,5.": "Найдите значение выражения: 3,6/0,4 - 2,5.",
+        "frac{3,6}{0,4} - 2,5": "3,6/0,4 - 2,5",                       # «\» уже убран
+        "\\dfrac{x+1}{2} = 3": "(x+1)/2 = 3",                          # сложный числитель — в скобках
+        "\\frac{\\sqrt{16}}{2}": "√16/2",
+        "\\sqrt{16} + \\sqrt[3]{8} + \\sqrt{a+b}": "√16 + ∛8 + √(a+b)",
+        "2 \\cdot 3 \\le 7, x \\neq 0, \\pi": "2 · 3 ≤ 7, x ≠ 0, π",
+        "x^{2} + y^{n+1}, угол 90^\\circ": "x^2 + y^(n+1), угол 90°",
+        "\\left(a + b\\right) \\times 2 \\text{ см}": "(a + b) × 2  см",
+        "Сколько будет 3 + 4? Множество {1, 2}": "Сколько будет 3 + 4? Множество {1, 2}",   # без формул — не трогаем
+        "": "",
+    }
+    for raw, want in cases.items():
+        assert tidy_math(raw) == want, (raw, tidy_math(raw))
+    item = {"q": "\\frac{1}{2} + \\frac{1}{4}", "options": ["\\frac{3}{4}", "1"], "answer": "\\frac{3}{4}", "id": "x"}
+    fixed = tidy_item(item)
+    assert fixed == {"q": "1/2 + 1/4", "options": ["3/4", "1"], "answer": "3/4", "id": "x"} and item["q"].startswith("\\")
+    print("   Формулы как в тетради (без «frac{…}»): OK")
 
 
 async def test_visual():
@@ -3415,6 +3444,7 @@ test_school_programs()
 test_documents()
 test_download_reads_whole_file()
 test_task_cache()
+test_math_text()
 test_html_messages()
 shutil.rmtree(tmp)
 print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")

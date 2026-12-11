@@ -12,6 +12,8 @@ import json
 import random
 from typing import Any, Dict, List, Optional
 
+from app.services.math_text import tidy_item
+
 MAX_PER_TOPIC = 200
 MAX_SEEN = 1000
 
@@ -96,7 +98,7 @@ class TaskCache:
                     continue
                 if n_options and len(item.get("options") or []) != n_options:
                     continue
-                pool.append(item)
+                pool.append(tidy_item(item))   # старые задания с «frac{…}» — тоже в обычном виде
         rnd.shuffle(pool)
         if level is not None:
             pool.sort(key=lambda i: abs((i.get("level") or level) - level))
