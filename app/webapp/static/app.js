@@ -164,6 +164,7 @@
   }
 
   function go(tab) {
+    stopVoice();
     S.tab = tab;
     S.quiz = null;
     setBack(null);
