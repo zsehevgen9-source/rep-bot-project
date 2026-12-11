@@ -5,6 +5,8 @@
     bank_topics:<класс>:<предмет>        — какие темы есть в банке
     bank_count                           — сколько всего заданий в банке (для /stats)
     bank_seen_<ученик>                   — что ученик уже видел (чтобы не повторялось)
+    bank_blocked                         — коды заданий, удалённых как ошибочные: ИИ может сочинить их снова слово
+                                           в слово, такие не попадают ни в банк, ни в новый тест
 Вопрос теста: {"id", "q", "options", "answer", "topic", "level"}; задание: {"id", "text", "answer", "options", "topic", "level"}.
 """
 import hashlib
@@ -47,6 +49,7 @@ class TaskCache:
         """Сохраняет проверенные задания (kind: "question" — вопрос теста, "task" — задание с ответом). Возвращает, сколько новых."""
         added = 0
         topics = await self._load(f"bank_topics:{grade}:{subject_id}", [])
+        blocked = await self.blocked()
         for item in items:
             text = item.get("q") or item.get("text") or ""
             topic = _norm(item.get("topic"))
@@ -55,7 +58,7 @@ class TaskCache:
             key = f"bank:{grade}:{subject_id}:{topic}"
             stored = await self._load(key, [])
             item_id = _item_id(text)
-            if any(s.get("id") == item_id for s in stored):
+            if item_id in blocked or any(s.get("id") == item_id for s in stored):
                 continue
             stored.append({**item, "id": item_id, "kind": kind, "level": level})
             await self._save(key, stored[-MAX_PER_TOPIC:])
@@ -71,6 +74,21 @@ class TaskCache:
     @staticmethod
     def id_of(text: str) -> str:
         return _item_id(text)
+
+    # ---------- чёрный список ошибочных заданий ----------
+
+    async def blocked(self) -> set:
+        return set(await self._load("bank_blocked", []))
+
+    async def block(self, item_ids: List[str]) -> None:
+        stored = await self._load("bank_blocked", [])
+        stored += [i for i in dict.fromkeys(item_ids) if i and i not in stored]
+        await self._save("bank_blocked", stored)
+
+    async def drop_blocked(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Убирает из свежесоставленных заданий те, что уже удаляли как ошибочные."""
+        blocked = await self.blocked()
+        return [i for i in items if _item_id(i.get("q") or i.get("text") or "") not in blocked]
 
     # ---------- чтение ----------
 

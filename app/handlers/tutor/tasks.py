@@ -64,6 +64,8 @@ class TasksMixin:
         )
         if not text or text.startswith(("Ошибка при обращении к ИИ", "Ошибка сети")):
             return None
+        if uid and not await self.bank.drop_blocked([{"text": text}]):
+            return None   # ИИ снова сочинил задание, которое удаляли как ошибочное
         if kind != "exam" and uid and answer:
             # Проверенное задание — в банк, следующим ученикам оно достанется сразу
             item = {"text": text, "answer": answer, "options": meta.get("options") or [], "topic": topic or meta.get("topic")}

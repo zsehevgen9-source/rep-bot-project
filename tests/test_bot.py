@@ -1787,7 +1787,18 @@ def test_task_cache():
     got = asyncio.run(bank.take(3, 6, "math", "question", 1))[0]
     assert got["q"] == "Найдите значение выражения: 3,6/0,4 - 2,5." and got["answer"] in got["options"], got
     assert got["id"] == bank.id_of(old["q"])                     # «уже видел» по-прежнему работает
+    # Чёрный список: удалённый как ошибочный вопрос ИИ сочинил снова — он не попадает ни в тест, ни в банк
+    wrong = {"q": "Пирамида: сторона 6, ребро 5. Найдите высоту.", "options": ["4", "3", "5"], "answer": "4", "topic": "Пирамида"}
+    fine = {"q": "Сколько рёбер у куба?", "options": ["12", "8", "6"], "answer": "12", "topic": "Куб"}
+    asyncio.run(bank.block([bank.id_of(wrong["q"])]))
+    asyncio.run(bank.block([bank.id_of(wrong["q"])]))                                  # повторно — без дублей
+    assert asyncio.run(bank.blocked()) == {bank.id_of(wrong["q"])} and len(json.loads(r.d["bank_blocked"])) == 1
+    assert asyncio.run(bank.drop_blocked([wrong, fine])) == [fine]
+    assert asyncio.run(bank.drop_blocked([{"text": "  " + wrong["q"].upper()}])) == []    # то же задание другими буквами
+    assert asyncio.run(bank.add(10, "geo_math", [wrong, fine], "question", 2)) == 1
+    assert [g["q"] for g in asyncio.run(bank.take(4, 10, "geo_math", "question", 5))] == [fine["q"]]
     print("   Банк заданий: без повторов, по темам, вперемешку, ученик не видит одно и то же дважды: OK")
+    print("   Чёрный список: удалённое ошибочное задание не возвращается ни в тест, ни в банк: OK")
 
 
 def test_math_text():

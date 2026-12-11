@@ -191,6 +191,7 @@ class SubjectTestMixin:
         questions = await ai_client.build_test(grade, title, count, n_options, level=level, focus_topics=focus, scope=scope,
                                                **({"on_progress": on_progress} if on_progress else {}),
                                                **({"textbook": textbook} if textbook else {}))
+        questions = await self.bank.drop_blocked(questions)   # удалённые как ошибочные — не выдаём снова
         to_bank = [{**q, "topic": focus[0]} if scope == "topic" and focus else q for q in questions]
         await self.bank.add(grade, subject_id, to_bank, "question", level)
         return questions
