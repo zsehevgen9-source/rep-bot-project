@@ -1360,6 +1360,21 @@ def test_ai_task_parsing():
     assert [q["topic"] for q in good] == ["Время", "Доли", "Делимость"], good   # рисунок и «нет верного» — отброшены
     kept = asyncio.run(client.verify_test(good))
     assert [q["topic"] for q in kept] == ["Время", "Доли"], kept                 # 334 не делится на 9 — отброшен
+    # Ответа нет среди вариантов (cos 2α = −0,28, а в вариантах 0,28) и два верных варианта (куб) — тоже отброшены
+    tricky = [{"q": "cos 2α, если cos α = 0,6?", "options": ["0,28", "0,64", "0,8"], "answer": "0,28", "topic": "Косинус"},
+              {"q": "Прямая, параллельная плоскости AA1D1D?", "options": ["BC", "B1C1", "CD"], "answer": "B1C1", "topic": "Куб"},
+              {"q": "Сколько будет 2 + 2?", "options": ["3", "4", "5"], "answer": "4", "topic": "Сложение"}]
+    async def fake_tricky(system_prompt, *a, **k):
+        assert "СПОРНЫЙ" in system_prompt
+        return "2·0,36 − 1\nОТВЕТ 1: −0,28\nBC и B1C1 обе верны\nОТВЕТ 2: СПОРНЫЙ\nОТВЕТ 3: 4"
+    client._request = fake_tricky
+    assert [q["topic"] for q in asyncio.run(client.verify_test(tricky))] == ["Сложение"]
+    async def fake_disputed(system_prompt, *a, **k):
+        assert "СПОРНЫЙ" in k.get("user_prompt", "")
+        return "BC и B1C1 обе параллельны плоскости\nИТОГ: СПОРНЫЙ."
+    client._request = fake_disputed
+    assert asyncio.run(client.verify_task(tricky[1]["q"], "B1C1", tricky[1]["options"])) is False
+    client._request = fake3
     stages = []
     async def on_progress(stage, done, total): stages.append((stage, done, total))
     built = asyncio.run(client.build_test(4, "Математика", 2, 4, on_progress=on_progress))

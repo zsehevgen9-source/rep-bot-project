@@ -271,6 +271,9 @@ def _strip_mark(option: str) -> str:
     return _OPTION_MARK.sub("", option).strip()
 
 
+DISPUTED = "спорный"   # так проверяющий ИИ помечает вопрос, где верных вариантов несколько или нет ни одного
+
+
 def resolve_option(answer: str | None, options: list) -> str | None:
     """Какой из вариантов имел в виду ИИ: точный текст, текст без «Б)», буква или номер варианта."""
     if not answer or not options:
@@ -552,7 +555,8 @@ class AIClient:
 
     async def solve(self, task: str, options: list | None = None) -> str | None:
         """Решает задание «с чистого листа» и возвращает только итоговый ответ (или None)."""
-        options_part = ("\nВарианты ответа: " + " | ".join(options) + ". В строке ИТОГ напиши текст верного варианта."
+        options_part = ("\nВарианты ответа: " + " | ".join(options) + ". В строке ИТОГ напиши текст верного варианта. "
+                        "Если верных вариантов несколько или верного среди них нет, напиши: ИТОГ: СПОРНЫЙ"
                         if options else "")
         raw = await self._request(
             "Ты очень сильный и внимательный учитель. Реши задание самостоятельно. Рассуждай коротко по шагам "
@@ -569,6 +573,8 @@ class AIClient:
         solved = await self.solve(task, options)
         if not solved:
             return None
+        if options and normalize_answer(solved) == DISPUTED:
+            return False     # два верных варианта или ни одного — такое задание ученику давать нельзя
         if normalize_answer(solved) == normalize_answer(answer):
             return True
         if options:
@@ -664,7 +670,8 @@ class AIClient:
         )
         raw = await self._request(
             "Ты очень сильный и внимательный учитель. Реши каждый вопрос теста самостоятельно. Для каждого вопроса: "
-            "1–3 строки короткого решения, затем отдельная строка «ОТВЕТ <номер вопроса>: <точный текст верного варианта>».",
+            "1–3 строки короткого решения, затем отдельная строка «ОТВЕТ <номер вопроса>: <точный текст верного варианта>». "
+            "Если верных вариантов несколько или верного среди вариантов нет, напиши «ОТВЕТ <номер вопроса>: СПОРНЫЙ».",
             user_prompt=listing, temperature=0, max_tokens=5000, timeout=90,
         )
         if self._failed(raw):
@@ -674,8 +681,11 @@ class AIClient:
         for i, q in enumerate(questions, 1):
             if i in solved:
                 chosen = resolve_option(solved[i], q["options"])
-                if chosen is not None and normalize_answer(chosen) != normalize_answer(q["answer"]):
-                    logger.info("Вопрос теста отброшен: ответ не подтвердился (%s ≠ %s): %s", chosen, q["answer"], q["q"][:100])
+                # Отбрасываем, если при повторном решении вышел другой вариант, ответа нет среди вариантов
+                # (например, −0,28 при вариантах без минуса) или верных вариантов несколько («СПОРНЫЙ»)
+                if chosen is None or normalize_answer(chosen) != normalize_answer(q["answer"]):
+                    logger.info("Вопрос теста отброшен: ответ не подтвердился (%s ≠ %s): %s",
+                                chosen or solved[i], q["answer"], q["q"][:100])
                     continue
             kept.append(q)
         return kept
