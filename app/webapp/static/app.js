@@ -2091,8 +2091,9 @@
 
   // ---- 🔊 голос Маячка и 🎤 голосовой ответ ----
 
-  let player = null, playing = "";
+  let player = null, playing = "", voiceTurn = 0;   // voiceTurn: новый звук отменяет ещё скачивающийся старый
   async function speak(text, button) {
+    const turn = ++voiceTurn;
     if (player) { player.pause(); player = null; if (playing === text) { playing = ""; return true; } }
     if (DEMO) { if (button) toast("В демо-режиме голос не звучит — в MAX Маячок говорит голосом 🔊"); return false; }
     try {
@@ -2102,6 +2103,7 @@
       });
       if (!response.ok) { let msg = "Не получилось озвучить"; try { msg = (await response.json()).error || msg; } catch (e) { /* звук */ } throw new Error(msg); }
       const url = URL.createObjectURL(await response.blob());
+      if (turn !== voiceTurn) { URL.revokeObjectURL(url); return false; }
       player = new Audio(url);
       playing = text;
       player.onended = () => { URL.revokeObjectURL(url); player = null; playing = ""; };
@@ -2110,7 +2112,7 @@
     } catch (e) { if (button) toast(e.message); player = null; playing = ""; return false; }
     finally { if (button) button.classList.remove("busy"); }
   }
-  function stopVoice() { if (player) { player.pause(); player = null; playing = ""; } }
+  function stopVoice() { voiceTurn++; if (player) { player.pause(); player = null; playing = ""; } }
 
   let recorder = null;
   async function toggleMic(button) {
