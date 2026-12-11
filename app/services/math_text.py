@@ -35,19 +35,19 @@ def tidy_math(text: str) -> str:
     if not text or ("\\" not in text and "{" not in text):
         return text
     text = _TEXT.sub(r"\1", text)
-    for _ in range(10):                      # вложенные дроби и корни: сначала самые внутренние
+    text = _SYMBOL.sub(lambda m: _SYMBOLS[m.group(1)], text)   # \pi → π, \cdot → · (до дробей: 3π/2, а не (3π)/2)
+    for _ in range(10):                      # вложенные дроби, корни и степени: сначала самые внутренние
         before = text
         text = _FRAC.sub(lambda m: f"{_group(m.group(1))}/{_group(m.group(2))}", text)
         text = _SQRT.sub(lambda m: _ROOTS.get((m.group(1) or "2").strip(), f"{(m.group(1) or '').strip()}√")
                          + _group(m.group(2)), text)
+        text = _POWER.sub(lambda m: "^" + _group(m.group(1)), text)   # x^{\frac{3}{2}} → x^(3/2)
+        text = _INDEX.sub(lambda m: "_" + _group(m.group(1)), text)
         if text == before:
             break
-    text = _SYMBOL.sub(lambda m: _SYMBOLS[m.group(1)], text)
     text = re.sub(r"\\(?:left|right)(?![A-Za-z])\s*", "", text)
     text = re.sub(r"\\[,;:! ]", " ", text)
-    text = _POWER.sub(lambda m: "^" + _group(m.group(1)), text)
-    text = _INDEX.sub(lambda m: "_" + _group(m.group(1)), text)
-    return text.replace("^°", "°").replace("^{°}", "°")
+    return text.replace("^°", "°")
 
 
 def tidy_item(item: Dict[str, Any]) -> Dict[str, Any]:
